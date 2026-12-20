@@ -1,0 +1,155 @@
+// One official player per visible room. The iframe survives focus, size and order changes.
+const origin='https://www.huya.com'
+export class LivePlayer {
+  constructor(screen,room,hooks) {
+    this.screen=screen
+    this.room=room
+    this.hooks=hooks
+    this.state='idle'
+    this.generation=0
+    this.slowUntil=0
+    this.failures=0
+    this.fps=0
+    this.manual='default'
+    this.paused=false
+    this.data={}
+    this.onMessage=e=>{
+      if(!this.frame||e.origin!==origin||e.source!==this.frame.contentWindow || e.data?.kind!=='nn-video'||e.data.id!==this.room.id)return
+      this.sample(e.data)
+    }
+    window.addEventListener('message',this.onMessage)
+  }
+  get rate() {
+    const {quality,count,large}=this.hooks.config()
+    const mode=this.manual==='default'?quality:this.manual
+    if(mode==='auto') return Date.now()<this.slowUntil?'流畅':large||count<=2?'超清':'流畅'
+    return mode==='high'?'超清':'流畅'
+  }
+  status(state,force=false) {
+    if(this.dead||(!force&&this.state===state)) return
+    this.state=state
+    this.hooks.changed(this)
+  }
+  audio(on,volume) {
+    this.audible=on && volume>0
+    this.volume=volume/100
+    this.configure()
+  }
+  configure() {
+    this.frame?.contentWindow?.postMessage({kind:'nn-set',id:this.room.id,on:this.audible,volume:this.volume,
+      quality:this.rate,backup:this.hooks.backup(this.room.id)},origin)
+  }
+  update(room,delay=0,force=false) {
+    if(this.dead) return
+    const changed=this.room.liveId!==room.liveId || this.room.state!==room.state
+    this.room=room
+    if(room.state!=='ON'||room.locked) {
+      this.stop()
+      this.status(room.locked?'locked':room.state==='REPLAY'?'replay':room.state==='OFF'?'off':'unknown')
+      return
+    }
+    if(this.paused) {this.status('paused');return}
+    if(!changed && !force && (this.frame||this.timer||this.state==='refreshing')) {
+      this.configure();return
+    }
+    this.stop()
+    this.status('loading')
+    this.timer=setTimeout(()=>this.connect(),delay)
+  }
+  connect() {
+    if(this.dead||this.paused) return
+    this.timer=null
+    this.data={}
+    this.fps=0
+    const f=this.frame=document.createElement('iframe')
+    f.sandbox='allow-same-origin allow-scripts allow-presentation'
+    f.allow='autoplay; fullscreen'
+    f.referrerPolicy='no-referrer'
+    f.tabIndex=-1
+    f.name='nn-room-'+this.room.id
+    f.title=this.room.name+' · 虎牙直播'
+    f.onload=()=>{
+      if(this.frame!==f) return
+      this.configure()
+      if(!this.greeted) this.noPage=setTimeout(()=>{
+        if(this.frame===f&&!this.greeted) this.retry()
+      },1700)
+    }
+    f.src=origin+'/'+this.room.id
+    this.started=this.last=Date.now()
+    this.liveSince=0
+    this.greeted=false
+    this.black=0
+    this.slow=0
+    this.screen.prepend(f)
+    this.watcher=setInterval(()=>{
+      if(document.hidden||this.screen.getClientRects().length===0) { this.last=Date.now();return }
+      const lag=Date.now()-this.last
+      if(this.liveSince && lag>4700) this.status('buffer')
+      if(lag>(this.liveSince?14000:this.greeted?30000:17500)) this.retry()
+    },2100)
+  }
+  sample(d) {
+    this.greeted=true
+    if(d.stage==='ready') {this.configure();return}
+    if(d.stage==='messages') {this.hooks.fallback(this.room,d.items);return}
+    if(!['live','intro'].includes(d.stage)||!Number.isFinite(d.time)||!Number.isFinite(d.frames))return
+    const now=Date.now(),prev=this.data
+    this.data=d
+    const old=this.currentRate?.label
+    this.currentRate={label:d.stage==='live'?(d.quality||this.rate):this.rate}
+    const diff=d.frames-(prev.frames||0)
+    const elapsed=d.time-(prev.time||0)
+    if(elapsed>.5 && diff>0) {
+      const fps=Math.min(240,Math.max(0,(diff-Math.max(0,d.drops-(prev.drops||0)))/elapsed))
+      this.fps=this.fps ? this.fps*.6 + fps*.4 : fps
+    } else if(elapsed<0) this.fps=0
+    if(!d.paused && d.width>0 && (diff>0 || d.time!==prev.time)) {
+      this.last=now
+      if(d.stage==='live') {
+        if(!this.liveSince) this.liveSince=now
+        if(now-this.liveSince>10000) this.failures=0
+        this.status('playing',old!==this.currentRate.label)
+      } else this.status('intro')
+    }
+    if(d.stage==='live' && !document.hidden && diff>10 && this.screen.getClientRects().length) {
+      this.black=(d.drops-(prev.drops||0))>=diff-1?this.black+1:0
+      if(this.black>=7) return this.retry()
+    }
+    if(now-this.liveSince>5000 && d.stage==='live' && !document.hidden && diff>12 && d.quality==='超清') {
+      this.slow=(d.drops-prev.drops)/diff>.14 ? this.slow+1:0
+      if(this.slow>=5) {
+        this.slowUntil=now+180000;this.slow=0;this.configure()
+      }
+    }
+  }
+  stop() {
+    ++this.generation
+    clearTimeout(this.timer);clearTimeout(this.noPage);clearInterval(this.watcher)
+    this.timer=null
+    this.frame?.remove()
+    this.frame=null
+    this.data={}
+    this.fps=0
+  }
+  pause(value,delay=0) {
+    this.paused=value
+    if(value) {this.stop();this.status('paused')}
+    else this.update(this.room,delay,true)
+  }
+  async reload(delay=0) {
+    this.stop()
+    this.paused=false
+    this.status('refreshing')
+    const token=this.generation
+    const r=await this.hooks.refresh(this.room.id)
+    if(token===this.generation && !this.dead) this.update(r,delay,true)
+  }
+  retry() {
+    this.stop()
+    this.slowUntil=Date.now()+150000
+    this.status('retry')
+    this.timer=setTimeout(()=>this.reload(),Math.min(60000,2400*2**this.failures++)+Math.random()*500)
+  }
+  destroy() {this.dead=true;this.stop();window.removeEventListener('message',this.onMessage)}
+}

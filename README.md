@@ -1,0 +1,70 @@
+<p align="center">
+  <img src="./src/art/calf.png" width="96" height="96" alt="牛牛同屏小牛图标">
+</p>
+<h1 align="center">牛牛同屏</h1>
+<p align="center">在一个 Windows 窗口里看多路虎牙直播，分别调整主播音量，合并阅读弹幕。</p>
+<p align="center">
+  <a href="./使用说明.md">使用说明与快捷键</a> ·
+  <a href="#从源码构建">从源码构建</a> ·
+  <a href="./src/rooms.txt">直播间名单</a>
+</p>
+
+## 开始观看
+
+便携版解压后双击 `牛牛同屏.exe`。运行环境为 Windows 10/11 x64 和 Microsoft Edge WebView2 运行时。拿到源码的用户可按下方步骤构建。
+
+首次启动默认四屏静音。想同时收看名单里所有正在直播的主播，先点顶部的 **全部**，再选 **全部收听**。在每个画面下方拖动音量条，软件会记住这位主播的音量。
+
+| 功能 | 操作 |
+| --- | --- |
+| 画面布局 | 单、双、四、六、九屏或全部，最多 11 路。拖动主播名换位，双击画面放大 |
+| 声音 | 单独收听跟随主画面，全部收听支持每路音量和临时静音。总音量按比例调节各路声音 |
+| 弹幕 | 可选当前主播或同屏合并，支持屏蔽词、去重、字号和时间显示 |
+| 播放 | 智能画质会根据布局和播放状态调整。也可给某一路单独选画质 |
+
+## 从源码构建
+
+在 Windows x64 上准备 Node.js 24、npm 和 .NET Framework 4.8 的 C# 编译器。构建脚本会调用 Windows 的 `curl.exe` 和 `tar.exe`，首次构建需要联网下载固定版本的 WebView2 SDK 并校验文件。
+
+在项目根目录打开 PowerShell，运行以下命令。
+
+```powershell
+npm.cmd ci --ignore-scripts --no-fund --no-audit
+npm.cmd run check
+npm.cmd run build
+```
+
+生成的程序是 `发布\牛牛同屏.exe`。日常使用无需 Node.js、编译器或本地服务器。分发便携版时请一并保留 `发布\第三方许可.txt` 和 `使用说明.md`。
+
+## 项目结构
+
+- [src/rooms.txt](./src/rooms.txt) 和 [src/roster.json](./src/roster.json) 定义 11 个房间的链接、房号、主播名和头像地址。两份文件按相同顺序排列。构建会校验名单并将它打包进程序。
+- `src/native` 实现 Windows 窗口、WebView2、资源加载、状态请求和播放器适配。使用原房间的虎牙播放器，游客画质以页面可选项为准。
+- `src/web` 实现分屏、音量控制、只读弹幕和本地设置。壳页面的资源来自 EXE 内部。各个虎牙页面在独立的跨域框架中运行，共用 WebView2 环境。弹幕连接短暂不可用时，可从当前房间页面补充新显示的文字消息。
+- `tests` 包含无需联网的状态与协议测试以及本机联机测试。联机测试使用临时的 WebView2 配置与静音窗口。
+
+## 联机验证
+
+<details>
+<summary>运行可选的 WebView2 联机测试</summary>
+
+在项目根目录用 PowerShell 运行下列命令。测试程序会连接名单中的直播间，使用独立的静音窗口，完成后自行退出。多路音量测试需要至少两位主播开播。截图和诊断只保存在 `dev/check/`，可能包含直播内容和弹幕，请勿提交到仓库。
+
+```powershell
+npm.cmd run verify
+$test = (Resolve-Path 'dev\check').Path
+Start-Process -FilePath "$test\TestLive.exe" -WorkingDirectory $test -WindowStyle Hidden -Wait
+Get-Content -LiteralPath 'dev\check\stats-49.json' -Raw -Encoding UTF8
+```
+
+测试构建才包含截图、调整测试窗口尺寸和输出诊断记录的控制命令。正式构建不包含这些命令。测试快照 40 至 42 记录四屏及单独收听，50 至 53 依次记录全部收听、单路静音、总静音和快速切回单独收听。43 和 44 记录所有开播房间的混音状态，45 至 49 记录六屏、暂停恢复、放大和小窗口状态。检查视频是否连续时，请比较同一房间的帧总数和丢帧计数，切换清晰度后计数可能重置。
+
+快照 54 记录第二路调到 35% 后的独立音量，55 记录各路设置不同且总音量调到 60% 时的结果。每路输出按总音量除以同屏开播且未暂停的路数的平方根，再乘该路的音量比例计算。单路静音不会改变其他主播的音量。
+
+</details>
+
+## 数据与第三方组件
+
+牛牛同屏是独立开发的非官方客户端。播放和只读弹幕依赖虎牙网页及其服务，可用画质和观看权限以原房间为准。偏好设置和 WebView2 浏览数据保存在 `%LOCALAPPDATA%\NiuNiuLive`。
+
+程序使用 Microsoft Edge WebView2 和 Lucide 图标，相关许可见 [第三方许可](./THIRD-PARTY-NOTICES.txt)。构建脚本使用 `@resvg/resvg-js` 生成小牛图标。依赖版本见 [package-lock.json](./package-lock.json)。

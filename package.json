@@ -1,0 +1,18 @@
+{
+  "name": "niuniu-live",
+  "version": "1.0.0",
+  "description": "牛牛同屏 · 虎牙多画面桌面播放器",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node --test tests/*.test.mjs",
+    "verify": "node build.mjs --verify"
+  },
+  "dependencies": {
+    "lucide": "1.94.0"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2"
+  }
+}

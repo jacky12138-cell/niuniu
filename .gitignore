@@ -1,0 +1,19 @@
+# Dependencies, WebView2 SDK, build output and local test profiles
+node_modules/
+/dev/
+/发布/
+/预览/
+/GitHub/
+*.zip
+
+# Local settings, logs and editor files
+.env
+.env.*
+*.log
+*.user
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

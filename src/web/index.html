@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.msstatic.com https://*.huya.com data:; connect-src 'self' wss://cdnws.api.huya.com; frame-src https://www.huya.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>牛牛同屏</title>
+  <link rel="icon" href="mark.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header id="bar">
+    <div class="brand"><img src="mark.png" draggable="false" alt="">牛牛同屏</div>
+    <div class="group layout" id="layouts" aria-label="画面布局"></div>
+    <button id="quality" class="withtext" title="选择所有画面的画质"></button>
+    <span class="sep"></span>
+    <div class="group playback">
+      <button id="pauseAll" title="全部暂停 (空格)" data-icon="Pause"></button>
+      <button id="reload" title="重新连接所有画面 (R)" data-icon="RefreshCw"></button>
+      <div id="listening" role="group" aria-label="收听模式">
+        <button id="solo" aria-label="单独收听" title="只听主画面，声音跟随选中的主播">单<span>独收</span>听</button>
+        <button id="mix" aria-label="全部收听" title="同时收听同屏主播，拖动画面下方的音量条可分别调节。再点一次取消各路临时静音">全<span>部收</span>听</button>
+      </div>
+      <button id="mute" title="全部静音 (M)" data-icon="Volume2"></button>
+      <input id="volume" type="range" min="0" max="100" step="1" aria-label="总音量">
+    </div>
+    <div class="drag"></div>
+    <div class="group utilities">
+      <button id="keys" title="设置与快捷键" data-icon="Settings"></button>
+      <button id="clean" title="隐藏两侧栏 (T)" data-icon="Scan"></button>
+      <button id="full" title="全屏 (F11)" data-icon="Maximize"></button>
+    </div>
+    <span class="sep systemsep"></span>
+    <div class="group system">
+      <button id="pin" data-icon="Pin" title="窗口置顶"></button>
+      <button id="min" data-icon="Minus" title="最小化"></button>
+      <button id="max" data-icon="Square" title="最大化"></button>
+      <button id="close" data-icon="X" title="关闭"></button>
+    </div>
+  </header>
+  <main>
+    <aside id="rail">
+      <div class="sideHead">
+        <h2>我的主播</h2><span class="count" id="count"></span>
+        <div class="grow"></div>
+        <button id="update" data-icon="RefreshCw" title="更新开播状态"></button>
+        <button id="hideLeft" data-icon="PanelLeftClose" title="收起主播栏 (L)"></button>
+      </div>
+      <label class="search"><i data-icon="Search"></i><input type="search" id="query" placeholder="搜索主播或房间号" autocomplete="off" maxlength="40"><kbd>/</kbd></label>
+      <div id="roster" class="scroll"></div>
+      <div id="railFoot"><span class="status-dot"></span><span id="updateTime">正在更新状态</span></div>
+    </aside>
+    <section id="stage">
+      <div id="stageHead">
+        <button id="restoreLeft" data-icon="PanelLeftOpen" title="展开主播栏 (L)"></button>
+        <h2><i data-icon="MonitorPlay"></i><span id="stageTitle">四屏观看</span></h2>
+        <span id="playing"></span>
+        <div class="grow"></div>
+        <div id="speed" title="主画面分辨率与估算帧率"></div>
+        <button id="details" title="播放信息 (I)" data-icon="Activity"></button>
+        <button id="restoreRight" data-icon="PanelRightOpen" title="展开弹幕栏 (B)"></button>
+      </div>
+      <div id="grid"></div>
+      <div id="floating">
+        <button id="back" class="withtext" data-icon="ArrowLeft">返回同屏</button>
+        <button id="leaveFull" class="withtext" data-icon="Minimize">退出全屏</button>
+      </div>
+    </section>
+    <aside id="chat">
+      <div class="sideHead">
+        <h2>实时弹幕</h2>
+        <span id="chatState" class="status-dot"></span>
+        <div class="grow"></div>
+        <button id="filter" title="弹幕设置" data-icon="SlidersHorizontal"></button>
+        <button id="hideRight" title="收起弹幕栏 (B)" data-icon="PanelRightClose"></button>
+      </div>
+      <div id="tabs">
+        <button id="current">当前主播</button><button id="merged">同屏合并</button>
+      </div>
+      <div id="chatSource"></div>
+      <div id="messages" class="scroll" tabindex="0" aria-label="弹幕消息"></div>
+      <div id="chatFoot">
+        <button id="jump" class="withtext" data-icon="ArrowDown">回到底部</button>
+        <button id="hold" title="暂停滚动" data-icon="Pause"></button>
+        <button id="clear" data-icon="Trash2" title="清空弹幕"></button>
+        <div class="grow"></div>
+        <button id="official" class="withtext" title="在浏览器打开当前主播的虎牙直播间">去虎牙互动<i data-icon="ExternalLink"></i></button>
+      </div>
+    </aside>
+  </main>
+  <div id="menu" class="scroll" hidden></div>
+  <div id="toast" role="status"></div>
+  <div id="handles"></div>
+</body>
+</html>
+
