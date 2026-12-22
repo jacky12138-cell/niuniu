@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {parseRoom,readRooms} from '../src/web/huya.js'
-import {fit,geometry,place} from '../src/web/layout.js'
+import {fit,geometry,place,openingSlots,startQueue} from '../src/web/layout.js'
 import {register,decode,fields} from '../src/web/chat.js'
 
 const people=JSON.parse(fs.readFileSync('src/roster.json','utf8'))
@@ -37,6 +37,37 @@ test('overlapping status refreshes share a request, ignore stale replies and rel
   const b=rooms.fetchRoom(person)
   rooms.answer({id:person.id,request:2,body:''})
   await assert.rejects(b)
+})
+test('opening does not block the first live room on other pending rooms or evict a playing room',()=>{
+  const rooms=['a','b','c','d','e'].map(id=>({id,state:'WAIT'}))
+  rooms[3].state='ON'
+  let slots=openingSlots([], '', 2, rooms)
+  assert.deepEqual(slots,['d'])
+  rooms[2].state='ON'
+  slots=openingSlots(slots,'d',2,rooms)
+  assert.deepEqual(slots,['d','c'])
+  rooms[0].state='ON'
+  assert.deepEqual(openingSlots(slots,'d',2,rooms),['d','c'])
+  assert.deepEqual(fit(slots,'d',2,rooms,true),['d','c'])
+})
+test('a pending saved speaker retains its slot until it resolves, fails, or is restricted',()=>{
+  const rooms=[{id:'a',state:'ON'},{id:'b',state:'WAIT'},{id:'c',state:'ON'},{id:'d',state:'REPLAY'}]
+  const ids=['unknown','b','b','d']
+  const slots=openingSlots(ids,'b',2,rooms)
+  assert.deepEqual(slots,['b','a'])
+  for(const changes of [{stale:true},{state:'ON',locked:true},{state:'OFF'}]) {
+    const next=rooms.map(r=>r.id==='b'?{...r,...changes}:r)
+    assert.deepEqual(openingSlots(slots,'b',2,next),['a','c'])
+  }
+  assert.deepEqual(openingSlots(['a','c','b'],'b',1,rooms),['b'])
+})
+test('startup staggers only new players and recovers after an idle gap',()=>{
+  const queue=startQueue()
+  assert.equal(queue(0),0)
+  assert.equal(queue(80),75)
+  assert.equal(queue(100),210)
+  assert.equal(queue(150),315)
+  assert.equal(queue(900),0)
 })
 test('shrink layouts without losing the speaker, exclude reruns, allow all eleven',()=>{
   const live=people.map(r=>({...r,state:'ON'}))

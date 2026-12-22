@@ -1,11 +1,12 @@
 import { roster } from './resources.js'
 import { readRooms } from './huya.js'
-import { layouts,live,fit,place,geometry } from './layout.js'
+import { layouts,live,fit,place,geometry,unique,openingSlots,startQueue } from './layout.js'
 import { LivePlayer } from './player.js'
 import { playerLayout } from './surfaces.js'
 import { audioPlan,roomLevel } from './audio.js'
 import { Messages } from './messages.js'
 import { HuyaAccount } from './account.js'
+import { setupNotice } from './notice.js'
 import { $,all,esc,send,icon,button,eq,heat,avatar,shortName,setIcon,wireIcons,toast,menu,closeMenu,loadSettings,storeSettings } from './ui.js'
 
 wireIcons()
@@ -33,6 +34,7 @@ const save=()=>{ if(started) storeSettings(s) }
 const info=readRooms(send)
 let started=false, busy=false, zoom=false, clean=false, full=false, stats=false, allPaused=false, chosenSlot=-1
 let dragRoom='', lastUpdate=0, movingTimer, lastDrag=0,initialSlots=null
+const queueStart=startQueue()
 const fields=Object.fromEntries(layouts.map(([n,,name])=>[n,name+(n===11?'直播':'观看')]))
 const qualities=[
   ['auto','智能画质','随布局和播放情况调整'], ['low','流畅','多路同看，节省带宽'],
@@ -50,14 +52,17 @@ const account=new HuyaAccount(s,save,action=>{
     if(player.paused) continue
     if(action==='stop') player.stop()
     else {
+      if(!live(player.room) || (player.timer && player.state==='loading')) continue
       if(action==='restart' && player.nativeToken && account.signed && player.data.account!=='guest') continue
       player.update(player.room,delay,true)
       delay+=480
     }
   }
   syncAudio()
-},rooms()[0])
+},rooms()[0],true)
+const notice=setupNotice(s,save)
 window.addEventListener('themechange',()=>account.place())
+window.addEventListener('noticechange',()=>account.place())
 const availableAudio=()=>[...tiles].filter(([,t])=>live(t.player.room)&&!t.player.paused).map(([id])=>id)
 let outputOn
 function syncAudio(onlyRoom) {
@@ -169,7 +174,7 @@ function updateChat() {
 function header() {
   const playing=[...tiles.values()].filter(t=>t.player.state==='playing').length
   $('#stageTitle').textContent=zoom?active()?.name||'主画面':fields[s.layout]
-  $('#playing').textContent=!started?'正在连接':allPaused?'已暂停':playing+' 路播放中'
+  $('#playing').textContent=!started || (initialSlots===s.ids && busy && !playing)?'正在连接':allPaused?'已暂停':playing+' 路播放中'
   $('#playing').classList.toggle('on',playing>0)
   const title=qualities.find(([k])=>s.quality===k)?.[1]||'智能画质'
   $('#quality').innerHTML=icon('Gauge')+'<span>'+title+'</span>'+icon('ChevronDown',14)
@@ -225,7 +230,7 @@ function renderList() {
   const group=(label,people,kind)=>!people.length?'':'<div class="groupLabel '+kind+'">'+label+'<b>'+people.length+'</b></div>'+people.map(listItem).join('')
   $('#count').textContent=roster.length
   $('#roster').innerHTML=group('直播中',online,'live')+group('休息中',offline,'')+
-    group(started?'状态未知':'正在连接',unknown,'')+
+    group(busy||!started?'正在连接':'状态未知',unknown,'')+
     (!matches.length?'<div class="noResults">名单里没有这位主播</div>':'')
   $('.search kbd').hidden=Boolean(q)
 }
@@ -259,8 +264,9 @@ function layout(n) {
   if(!started) return
   zoom=false;chosenSlot=-1
   s.layout=n
-  s.ids=fit(s.ids,s.focus,n,rooms())
-  if(!s.ids.includes(s.focus)) s.focus=s.ids[0]
+  if(busy && initialSlots===s.ids) initialSlots=s.ids=openingSlots(s.ids,s.focus,n,rooms())
+  else s.ids=fit(s.ids,s.focus,n,rooms())
+  if(!s.ids.includes(s.focus)) s.focus=s.ids[0]||''
   render()
 }
 function remove(id) {
@@ -451,13 +457,18 @@ function render() {
   }
   all('.empty').forEach(el=>el.remove())
   const count=visibleCount()
-  let newCount=0
   for(let i=0;i<count;i++) {
     const r=byId.get(s.ids[i])
     if(!r) {
       const el=document.createElement('button')
       el.className='empty'
       el.style.order=i;el.dataset.slot=i
+      if(busy && initialSlots===s.ids) {
+        el.disabled=true
+        el.innerHTML='<i class="spinner"></i><span>正在连接</span>'
+        grid.append(el)
+        continue
+      }
       el.innerHTML=icon('Plus',25)+'<span>选择主播</span>'
       el.onclick=()=>{
         if(full) send('full')
@@ -482,7 +493,11 @@ function render() {
     topic.title=r.title
     const cover=t.el.querySelector('.cover')
     if(r.cover && (!cover.src || t.player.room.liveId!==r.liveId)) {cover.hidden=false;cover.src=r.cover}
-    if(!account.clearing) t.player.update(r,fresh?newCount++*680:0)
+    if(!account.clearing) {
+      const needsStart=live(r) && !t.player.paused && (fresh||!live(t.player.room))
+      const delay=needsStart && r.id!==s.focus?queueStart(performance.now()):0
+      t.player.update(r,delay)
+    }
   }
   position();syncAudio();renderList();header();updateChat();save()
 }
@@ -496,24 +511,42 @@ async function refresh(id) {
 async function update(manual=false) {
   if(busy) return
   busy=true;statusTime()
-  const fetches=rooms().map(r=>refresh(r.id))
-  if(!started) {
-    await Promise.race([Promise.all(fetches),new Promise(resolve=>setTimeout(resolve,4200))])
+  const opening=!started
+  if(opening) {
     const last=s.remember && Array.isArray(s.ids)?s.ids:[]
-    s.ids=fit(last,s.focus,s.layout,rooms(),true)
-    if(rooms().some(r=>r.state==='WAIT')) initialSlots=s.ids
+    initialSlots=s.ids=openingSlots(last,s.focus,s.layout,rooms())
     if(!s.ids.includes(s.focus)) s.focus=s.ids[0]||''
     started=true;render()
-    if(!saved.layout) toast('点击小喇叭收听，双击画面放大',3900)
   }
-  await Promise.all(fetches)
+  // Keep filling the requested layout while rooms arrive. A manual slot edit
+  // replaces the array, so follow-up replies cannot undo that edit.
+  const order=unique([s.focus,...s.ids,...byId.keys()])
+  let timer,firstLive=true
+  function progress() {
+    timer=null
+    if(initialSlots===s.ids) {
+      initialSlots=s.ids=openingSlots(s.ids,s.focus,s.layout,rooms())
+      if(!s.ids.includes(s.focus)) {s.focus=s.ids[0]||'';zoom=false}
+    }
+    render()
+  }
+  await Promise.all(order.map(async id=>{
+    const room=await refresh(id)
+    if(!opening) return
+    if(firstLive && live(room)) {
+      firstLive=false
+      clearTimeout(timer)
+      progress()
+    } else if(!timer) timer=setTimeout(progress,85)
+  }))
+  clearTimeout(timer)
   busy=false;lastUpdate=Date.now()
   statusTime()
-  if((s.layout===11 || initialSlots===s.ids) && rooms().some(live)) {
+  if((s.layout===11 && !opening || initialSlots===s.ids) && (opening||rooms().some(live))) {
     s.ids=fit(s.ids,s.focus,s.layout,rooms(),true)
     if(!s.ids.includes(s.focus)) {s.focus=s.ids[0];zoom=false}
+    initialSlots=rooms().some(live)?null:s.ids
   }
-  if(rooms().some(live)) initialSlots=null
   render()
   if(manual) toast('已更新 · '+rooms().filter(live).length+' 位主播正在直播')
 }
@@ -574,7 +607,7 @@ function playerMessage({id,token,report}) {
   if(!d?.stage) return
   if(d.stage==='failed') return t.player.retry()
   if(d.stage!=='control') return t.player.sample(d)
-  if(account.panel || account.clearing) return
+  if(account.panel || account.clearing || notice.dialog.open) return
   switch(d.action) {
     case 'move': if(zoom||full) showFloating();break
     case 'closeMenu': closeMenu();$('#query').blur();send('focusShell');break
@@ -592,7 +625,7 @@ function help() {
   menu($('#keys'),'<div class="menuHead">观看设置</div><label class="setting">记住上次观看的主播<input id="remember" type="checkbox" '+(s.remember?'checked':'')+'></label>'+
     '<div class="tip">点左侧主播加入同屏，满屏时替换主画面。拖动主播或画面底栏可交换位置。全部模式跟随开播状态。</div>'+
     '<div class="menuHead">快捷键</div>'+shortcuts.map(([name,k])=>'<div class="shortcut">'+name+'<kbd>'+k+'</kbd></div>').join('')+
-    '<div class="menuSub version">牛牛同屏 1.3.0 · 虎牙直播</div>',()=>{
+    '<div class="menuSub version">牛牛同屏 1.4.0 · 虎牙直播</div>',()=>{
     $('#remember').onchange=e=>{s.remember=e.target.checked;save()}
   },302)
 }
@@ -671,6 +704,10 @@ function initEvents() {
   window.addEventListener('keydown',e=>{
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing) return
     const key=e.key.toLowerCase()
+    if(notice.dialog.open) {
+      if(key==='escape') {e.preventDefault();notice.dismiss()}
+      return
+    }
     if(account.panel || account.clearing) {
       if(key==='escape' && account.panel) account.close()
       return

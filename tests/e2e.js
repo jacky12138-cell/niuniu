@@ -82,6 +82,27 @@
   try{
     host.postMessage('resize|1920|1032')
     await wait(1500)
+    const notice=$('#notice')
+    assert('notice appears before login',notice.open && $('main').inert && $('#bar').inert && $('#loginOverlay').hidden)
+    assert('notice email shown once and fully visible',$('#noticeEmail').value.endsWith('@qq.com') &&
+      $('#noticeEmail').scrollWidth<=$('#noticeEmail').clientWidth+1 && !$('#openNotice'))
+    const acknowledged=()=>JSON.parse(localStorage.getItem('nn-live-v1')).noticeSeen===1
+    assert('notice close not yet acknowledged',!acknowledged())
+    await save(60)
+    assert('players initialize behind notice',await until(()=>!!$('.tile iframe')||Object.keys(reports).length>0,10000))
+    const originalTheme=document.documentElement.dataset.theme
+    document.documentElement.dataset.theme='light'
+    host.postMessage('resize|900|570')
+    await wait(300)
+    const box=notice.getBoundingClientRect()
+    assert('notice fits compact mode',box.top>=0 && box.bottom<=innerHeight && notice.scrollHeight<=notice.clientHeight+1)
+    await save(61)
+    document.documentElement.dataset.theme=originalTheme
+    click('#noticeDone')
+    assert('notice closes and saves acknowledgement',!notice.open && !$('main').inert && !$('#bar').inert &&
+      acknowledged())
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert('notice does not reappear',!notice.open)
     assert('calf icon loaded',$('.brand img').naturalWidth===128 && $('.brand img').src.endsWith('mark.png'))
     assert('default single', $('#solo').getAttribute('aria-pressed')==='true')
     const overflow=[]

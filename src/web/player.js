@@ -1,5 +1,6 @@
 // One official player per visible room. Keep it alive across layout changes.
 const origin='https://www.huya.com'
+const covered=()=>document.body.classList.contains('interacting')||document.body.classList.contains('announcing')
 let nextToken=0
 function validTier(value) {
   return typeof value==='string' && value.length>0 && value.length<=24 && !/[<>\x00-\x1f]/.test(value)
@@ -68,7 +69,8 @@ export class LivePlayer {
     this.room=room
     if(room.state!=='ON'||room.locked) {
       this.stop()
-      this.status(room.locked?'locked':room.state==='REPLAY'?'replay':room.state==='OFF'?'off':'unknown')
+      this.status(room.locked?'locked':room.state==='REPLAY'?'replay':room.state==='OFF'?'off':
+        room.state==='WAIT'&&!room.stale?'loading':'unknown')
       return
     }
     if(this.paused) {this.status('paused');return}
@@ -76,7 +78,7 @@ export class LivePlayer {
       this.configure();return
     }
     this.stop()
-    this.status('loading')
+    this.status('loading',changed)
     this.timer=setTimeout(()=>this.connect(),delay)
   }
   connect() {
@@ -97,7 +99,7 @@ export class LivePlayer {
     } else this.connectFrame()
     this.watcher=setInterval(()=>{
       if(document.hidden||this.screen.getClientRects().length===0||
-        (this.nativeToken&&document.body.classList.contains('interacting'))) { this.last=Date.now();return }
+        (this.nativeToken&&covered())) { this.last=Date.now();return }
       const lag=Date.now()-this.last
       if(this.liveSince && lag>4700) this.status('buffer')
       if(lag>(this.liveSince?14000:this.greeted?30000:17500)) this.retry()
@@ -154,7 +156,7 @@ export class LivePlayer {
       } else this.status('intro')
     }
     if(d.stage==='live' && !document.hidden && diff>10 && this.screen.getClientRects().length &&
-        !(this.nativeToken&&document.body.classList.contains('interacting'))) {
+        !(this.nativeToken&&covered())) {
       this.black=(d.drops-(prev.drops||0))>=diff-1?this.black+1:0
       if(this.black>=7) return this.retry()
     }

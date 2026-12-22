@@ -3,7 +3,7 @@ import { $,esc,send,icon,menu,closeMenu,toast } from './ui.js'
 // The native view owns login and composition. No chat draft, user ID or
 // credentials travel through the shell. Only a flag to recheck on startup persists.
 export class HuyaAccount {
-  constructor(settings,save,refreshPlayers,defaultRoom) {
+  constructor(settings,save,refreshPlayers,defaultRoom,waitForRoom=false) {
     this.s=settings
     this.save=save
     this.refreshPlayers=refreshPlayers
@@ -29,6 +29,12 @@ export class HuyaAccount {
     const adapt=()=>$(width.matches?'#restoreRight':'.utilities').before($('#account'))
     width.onchange=adapt
     adapt()
+    // Let the first chat dock verify the shared profile itself. If metadata
+    // is slow or no one is live, still verify with a separate page.
+    if(waitForRoom && this.checking) this.deferProbe=setTimeout(()=>{
+      this.deferProbe=null
+      this.place()
+    },750)
     this.paint()
   }
   update(room,hidden,paused) {
@@ -61,6 +67,11 @@ export class HuyaAccount {
     // Check the shared Huya profile even when no room is live or chat is folded.
     const probe=!this.panel && this.checking &&
       (this.forceProbe||!this.current||this.hidden||!$('#chatDock').offsetWidth)
+    if(this.deferProbe) {
+      if(probe && !this.forceProbe && !this.hidden) return
+      clearTimeout(this.deferProbe)
+      this.deferProbe=null
+    }
     const mode=this.panel||(probe?(this.checkRoom?'roomProbe':'probe'):'dock')
     const r=this.panel?this.target:probe?(this.checkRoom&&this.current||this.defaultRoom):this.current
     const box=$(this.panel?'#huyaPane':'#chatDock')
@@ -85,7 +96,7 @@ export class HuyaAccount {
     const payload=JSON.stringify({mode,room:r.id,
       x:Math.round(b.left),y:Math.round(b.top),w:Math.round(b.width),h:Math.round(b.height),
       width:innerWidth,height:innerHeight,light:document.documentElement?.dataset.theme==='light',
-      hide:probe||(!this.panel&&!$('#menu').hidden)})
+      hide:probe||document.body.classList.contains('announcing')||(!this.panel&&!$('#menu').hidden)})
     if(this.placement===payload) return
     this.placement=payload
     send('portal|'+payload)
@@ -123,6 +134,7 @@ export class HuyaAccount {
     if(!this.panel && this.checking) {
       if(!this.checkRoom) {
         this.checkRoom=true
+        this.forceProbe=true
         this.place()
         return
       }
@@ -242,7 +254,7 @@ export class HuyaAccount {
         this.waiting=setTimeout(()=>this.problem('登录框已关闭，请重试或选择「原页登录」'),6000)
       }
       this.loginVisible=!!v.opened
-    } else if(this.panel || (this.checking && v.status==='guest')) clearTimeout(this.waiting)
+    } else if(this.panel || (this.checking && v.mode!=='dock' && v.status==='guest')) clearTimeout(this.waiting)
     if(v.status==='guest' && (this.signed || this.checking)) {
       clearTimeout(this.expiry)
       this.expiry=setTimeout(()=>{

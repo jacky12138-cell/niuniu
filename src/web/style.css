@@ -529,3 +529,35 @@ body.full:not(.moving) #grid .screen{cursor:none}
 [data-theme=light] #menu :is(.version,.tierTitle){border-color:var(--line)}
 [data-theme=light] :is(.setting,.shortcut){color:var(--soft)}
 [data-theme=light] #toast{background:var(--panel);color:var(--fg);border-color:var(--line);box-shadow:0 4px 22px #152e4926}
+
+/* In-app announcement */
+#notice{
+  --glow:#a4f47c1a;--edge:#ffffff1c;
+  width:min(426px,100vw - 32px);max-height:calc(100vh - 32px);margin:auto;
+  padding:28px 30px 24px;border-radius:20px;border:1px solid var(--edge);
+  color:var(--fg);text-align:center;box-shadow:0 24px 84px #0006;
+  background:radial-gradient(ellipse 76% 55% at 50% 0,var(--glow),transparent),var(--card);
+}
+[data-theme=light] #notice{--glow:#94eabb44;--edge:var(--line);box-shadow:0 24px 80px #142c4a38}
+#notice::backdrop{background:#05080db8;backdrop-filter:blur(5px)}
+[data-theme=light] #notice::backdrop{background:#142a435e}
+#notice #closeNotice{position:absolute;right:12px;top:12px}
+#notice img{display:block;margin:0 auto 12px}
+#noticeHeading{font-size:21px;line-height:1.45;font-weight:700}
+#noticeMessage{margin:10px 0 20px;color:var(--soft);font-size:14px;line-height:1.85}
+.noticeContact{
+  display:flex;align-items:center;gap:10px;padding:7px 8px 7px 15px;
+  background:var(--bg);border:1px solid var(--edge);border-radius:11px;
+}
+.noticeContact i{color:var(--sub)}
+#noticeEmail{flex:1;width:0;font:500 15px/26px "Segoe UI",sans-serif;letter-spacing:.1px;cursor:text}
+#noticeEmail::selection{background:var(--accent);color:var(--on-accent,#12200f)}
+#copyEmail{width:94px;height:32px;gap:5px;font-size:13px;font-weight:550;color:var(--accent);background:var(--tint)}
+#copyEmail:hover{background:var(--highlight)}
+#noticeDone{margin-top:20px;width:100%;height:40px;border-radius:10px;background:var(--accent);color:var(--on-accent,#12200f);font-weight:650}
+#noticeDone:hover{filter:brightness(1.06)}
+#noticeDone:active,#copyEmail:active{filter:brightness(.94)}
+@media (prefers-reduced-motion:no-preference){
+  #notice[open]{animation:notice-in .16s ease-out}
+  @keyframes notice-in{from{opacity:0;transform:translateY(5px)}}
+}

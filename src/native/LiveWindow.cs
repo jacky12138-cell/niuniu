@@ -20,6 +20,8 @@ internal sealed partial class LiveWindow : Form {
     const string Page=Host+"index.html";
     const string Huya="https://www.huya.com/";
     readonly HashSet<string> allowed=new HashSet<string>(StringComparer.Ordinal);
+    readonly List<string> firstRooms=new List<string>();
+    readonly Dictionary<string,Task<string>> pendingRooms=new Dictionary<string,Task<string>>();
     readonly Dictionary<string,byte[]> assets=new Dictionary<string,byte[]>();
     readonly WebView2 web=new WebView2();
     readonly HttpClient http;
@@ -56,7 +58,9 @@ internal sealed partial class LiveWindow : Form {
         Controls.Add(web);
         foreach (string line in Encoding.UTF8.GetString(Boot.Asset("rooms.txt")).TrimStart('\uFEFF').Split('\n')) {
             string url=line.Trim();
-            if(url.StartsWith(Huya, StringComparison.Ordinal)) allowed.Add(url.Substring(Huya.Length));
+            if(!url.StartsWith(Huya, StringComparison.Ordinal)) continue;
+            var id=url.Substring(Huya.Length);
+            if(allowed.Add(id) && firstRooms.Count<3) firstRooms.Add(id);
         }
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         ServicePointManager.DefaultConnectionLimit=8;
@@ -123,6 +127,12 @@ internal sealed partial class LiveWindow : Form {
     }
     async void Start(object sender, EventArgs e) {
         try {
+            // Overlap public metadata with WebView startup. Leave one connection
+            // free for a restored primary room, which the shell requests first.
+            foreach(var room in firstRooms) {
+                var id=room;
+                pendingRooms.Add(id,Task.Run(()=>FetchRoom(id)));
+            }
             string profile=Path.Combine(Boot.Home,"Profile");
 #if CHECK
             profile=Path.Combine(Directory.GetCurrentDirectory(),"TestProfile");
@@ -257,20 +267,25 @@ internal sealed partial class LiveWindow : Form {
 #endif
         }
     }
-    async Task ReadRoom(string id,int request) {
+    async Task<string> FetchRoom(string id) {
         try {
-            await slots.WaitAsync(ending.Token);
+            await slots.WaitAsync(ending.Token).ConfigureAwait(false);
             try {
-                using(var r=await http.GetAsync(Huya+id,ending.Token)) {
+                using(var r=await http.GetAsync(Huya+id,ending.Token).ConfigureAwait(false)) {
                     r.EnsureSuccessStatusCode();
-                    byte[] b=await r.Content.ReadAsByteArrayAsync();
+                    byte[] b=await r.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                     var meta=new StringBuilder(1800);
                     foreach (Match m in info.Matches(Encoding.UTF8.GetString(b))) meta.AppendLine(m.Value);
-                    Send(new {type="data",request=request,id=id,body=meta.ToString()});
+                    return meta.ToString();
                 }
             } finally { slots.Release(); }
-        } catch(Exception) {
-            if(!ending.IsCancellationRequested) Send(new {type="data",request=request,id=id,body=""});
-        }
+        } catch(Exception) { return ""; }
+    }
+    async Task ReadRoom(string id,int request) {
+        Task<string> load;
+        if(pendingRooms.TryGetValue(id,out load)) pendingRooms.Remove(id);
+        else load=FetchRoom(id);
+        var body=await load;
+        if(!ending.IsCancellationRequested) Send(new {type="data",request=request,id=id,body=body});
     }
 }

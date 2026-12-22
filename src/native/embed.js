@@ -199,6 +199,10 @@ function sample() {
     paused:v.paused,muted:v.muted,volume:v.volume,quality:label,qualityOptions,qualityError,selected:lastChoice})
 }
 document.addEventListener('DOMContentLoaded',style,{once:true})
-document.addEventListener('playing',sample,true)
+document.addEventListener('playing',e=>{
+  sample()
+  // The playing event may precede the very first decoded frame.
+  if(e.target?.tagName==='VIDEO') e.target.requestVideoFrameCallback?.(()=>sample())
+},true)
 post({stage:'ready'})
 setInterval(sample,1100)

@@ -7,7 +7,7 @@ export function playerLayout(tiles,send) {
     queued=false
     const views=[...tiles.values()].filter(t=>t.player.nativeToken)
     if(!views.length) {last='';return}
-    const hide=document.body.classList.contains('interacting')||grid.classList.contains('dragging')
+    const hide=document.body.classList.contains('interacting')||document.body.classList.contains('announcing')||grid.classList.contains('dragging')
     function rect(el,edge=0) {
       const b=el.getBoundingClientRect()
       return [b.left+edge,b.top+edge,b.right-edge,b.bottom].map(Math.round)

@@ -111,6 +111,18 @@
       <div id="portalHelp">请在虎牙官方页面完成登录。如果没有弹出登录框，请点击网页右上角的「登录」。</div>
     </section>
   </div>
+  <dialog id="notice" aria-labelledby="noticeHeading" aria-describedby="noticeMessage">
+    <button id="closeNotice" title="关闭公告 (Esc)" data-icon="X"></button>
+    <img src="mark.png" alt="" width="76" height="76" draggable="false">
+    <h2 id="noticeHeading">牛牛同屏 · 为爱发电</h2>
+    <p id="noticeMessage">这是我独立开发的小工具，希望你看得开心！<br>遇到问题，或是有好点子，欢迎给我写信。</p>
+    <div class="noticeContact">
+      <i data-icon="Mail"></i>
+      <input id="noticeEmail" aria-label="联系邮箱" value="2063939207@qq.com" readonly spellcheck="false">
+      <button class="withtext" id="copyEmail" aria-live="polite"></button>
+    </div>
+    <button class="withtext" id="noticeDone" autofocus>知道啦</button>
+  </dialog>
   <div id="menu" class="scroll" hidden></div>
   <div id="toast" role="status"></div>
   <div id="handles"></div>

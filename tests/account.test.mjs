@@ -124,11 +124,11 @@ test('untrusted URLs, nested pages and other rooms are ignored',()=>{
 
 const shell=readFileSync(new URL('../src/web/account.js',import.meta.url),'utf8')
   .replace(/^import .*$/m,'').replace('export class HuyaAccount','class HuyaAccount')
-function shellFixture(recheckLogin=false) {
+function shellFixture(recheckLogin=false,waitForRoom=false) {
   const widgets=new Map(),timers=new Map(),refresh=[],requests=[]
   const $=s=>{
     if(!widgets.has(s)) widgets.set(s,{
-      hidden:false,before(){},focus(){},classList:{add(){},remove(){},toggle(){}},
+      hidden:false,before(){},focus(){},classList:{add(){},remove(){},toggle(){},contains(){return false}},
       get offsetWidth(){return this.hidden?0:750},
       querySelector:x=>$(s+' '+x),getBoundingClientRect:()=>({left:0,top:0,width:750,height:440})
     })
@@ -143,7 +143,7 @@ function shellFixture(recheckLogin=false) {
     setTimeout:(f,t)=>{timers.set(f,t);return f},clearTimeout:f=>timers.delete(f)
   })
   const room={id:'116864',name:'示例',state:'ON'}
-  const account=new HuyaAccount({recheckLogin},()=>{},action=>refresh.push(action),room)
+  const account=new HuyaAccount({recheckLogin},()=>{},action=>refresh.push(action),room,waitForRoom)
   const report=(mode,status,args={})=>account.receive({type:'portal',room:room.id,mode,status,...args})
   return {account,room,report,refresh,requests,timers,$}
 }
@@ -170,6 +170,40 @@ test('the fallback ignores late login reports, then a successful login opens the
   assert.deepEqual(refresh,['restart'])
 })
 
+test('a fast room uses the dock for startup login verification and hides behind the notice',()=>{
+  const {account,room,requests,$,timers}=shellFixture(true,true)
+  assert.equal(requests.length,0)
+  const timer=account.deferProbe
+  $('body').classList.contains=k=>k==='announcing'
+  account.update(room,false,false)
+  assert.ok(!timers.has(timer))
+  assert.equal(account.key,'dock|116864')
+  assert.equal(requests.length,1)
+  assert.equal(JSON.parse(requests.at(-1).split('|')[1]).hide,true)
+  $('body').classList.contains=()=>false
+  account.place()
+  assert.equal(JSON.parse(requests.at(-1).split('|')[1]).hide,false)
+  account.waiting()
+  account.waiting()
+  assert.equal(account.key,'roomProbe|116864')
+  assert.ok(timers.has(account.waiting))
+})
+test('a slow room cannot indefinitely delay a saved login check',()=>{
+  const {account}=shellFixture(true,true)
+  account.deferProbe()
+  assert.equal(account.key,'probe|116864')
+})
+test('a transient guest header during startup keeps the composer recovery timer',()=>{
+  const {account,room,report,timers}=shellFixture(true,true)
+  account.update(room,false,false)
+  report('dock','guest')
+  const expiry=account.expiry
+  report('dock','signed',{composer:false})
+  assert.equal(timers.has(expiry),false)
+  assert.ok(timers.has(account.waiting))
+  report('dock','signed',{composer:true})
+  assert.equal(timers.size,0)
+})
 test('an expired stored login restores guest playback even with the chat sidebar hidden',()=>{
   const {account,report,refresh,requests,timers}=shellFixture(true)
   account.update(null,true,true)
