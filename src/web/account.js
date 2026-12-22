@@ -18,6 +18,7 @@ export class HuyaAccount {
     $('#account').onclick=()=>this.actions()
     $('#startChat').onclick=()=>this.open(this.signed?'full':'login')
     $('#official').onclick=()=>this.open('full')
+    $('#loginPage').onclick=()=>this.open('loginPage',this.target)
     $('#refreshPortal').onclick=$('#retryDock').onclick=()=>this.retry()
     $('#closePortal').onclick=()=>this.close()
     const reposition=()=>this.place()
@@ -39,7 +40,7 @@ export class HuyaAccount {
   paint() {
     const r=this.current
     const button=$('#account')
-    const label=this.clearing?'正在退出':this.signed?this.nickname||'已登录':this.checking?'核对登录':'登录虎牙'
+    const label=this.clearing?'正在退出':this.checking?'核对登录':this.signed?this.nickname||'已登录':'登录虎牙'
     button.querySelector('span').textContent=label
     button.title=this.signed?label+' · 虎牙账号管理':this.checking?'正在确认登录状态':'登录自己的虎牙账号'
     button.classList.toggle('signed',this.signed)
@@ -57,14 +58,16 @@ export class HuyaAccount {
     this.place()
   }
   place() {
-    const mode=this.panel||'dock'
-    const r=this.panel?this.target:this.current
+    // Check the shared Huya profile even when no room is live or chat is folded.
+    const probe=!this.panel && this.checking
+    const mode=this.panel||(probe?(this.checkRoom?'roomProbe':'probe'):'dock')
+    const r=this.panel?this.target:probe?(this.current||this.defaultRoom):this.current
     const box=$(this.panel?'#huyaPane':'#chatDock')
-    if(this.clearing || !r || !box.offsetWidth || (!this.panel && this.hidden)) {
+    if(this.clearing || !r || (!probe && (!box.offsetWidth || (!this.panel && this.hidden)))) {
       if(this.key) this.disconnect()
       return
     }
-    const b=box.getBoundingClientRect()
+    const b=probe?{left:0,top:0,width:Math.min(1200,innerWidth),height:Math.min(600,innerHeight)}:box.getBoundingClientRect()
     const key=mode+'|'+r.id
     if(this.key!==key) {
       this.key=key
@@ -72,12 +75,13 @@ export class HuyaAccount {
       clearTimeout(this.expiry)
       $('#retryDock').hidden=true
       $('#chatDock span').textContent='正在连接虎牙…'
-      $('#huyaPane span').textContent='正在打开虎牙官方页面…'
-      this.waiting=setTimeout(()=>this.problem('虎牙响应较慢，请重试或展开互动'),18000)
+      this.loginVisible=false
+      $('#huyaPane span').textContent=mode==='login'?'正在打开虎牙登录…':'正在打开虎牙官方页面…'
+      this.waiting=setTimeout(()=>this.problem('虎牙响应较慢，请重试或展开互动'),mode==='login'||mode==='probe'?8000:18000)
     }
     const payload=JSON.stringify({mode,room:r.id,
       x:Math.round(b.left),y:Math.round(b.top),w:Math.round(b.width),h:Math.round(b.height),
-      width:innerWidth,height:innerHeight,hide:!this.panel&&!$('#menu').hidden})
+      width:innerWidth,height:innerHeight,hide:probe||(!this.panel&&!$('#menu').hidden)})
     if(this.placement===payload) return
     this.placement=payload
     send('portal|'+payload)
@@ -90,10 +94,33 @@ export class HuyaAccount {
   }
   retry() {
     this.disconnect()
-    this.place()
+    if(this.panel) this.open(this.panel,this.target)
+    else this.place()
+  }
+  resync() {
+    if(this.clearing || this.panel) return
+    closeMenu()
+    this.disconnect()
+    this.checkRoom=false
+    this.checking=true
+    this.paint()
+    toast('正在同步虎牙账号…')
   }
   problem(text) {
     clearTimeout(this.waiting)
+    if(this.panel==='login' && !this.loginVisible) return this.open('loginPage',this.target)
+    if(!this.panel && this.checking) {
+      if(!this.checkRoom) {
+        this.checkRoom=true
+        this.place()
+        return
+      }
+      this.checking=false
+      this.paint()
+      if(!this.signed) this.refreshPlayers('restart')
+      toast('未能核对虎牙登录，可从账号菜单重新同步',4000)
+      return
+    }
     $('#huyaPane span').textContent=text
     $('#retryDock').hidden=false
     $('#chatDock span').textContent=text
@@ -105,8 +132,11 @@ export class HuyaAccount {
     this.panel=mode
     this.target=room
     $('#loginOverlay').hidden=false
-    $('#officialHeading').textContent=mode==='login'?'登录虎牙':room.name+(mode==='watch'?' · 官方播放器':' · 虎牙互动')
-    $('#portalHelp').textContent=mode==='login'?'使用虎牙 App 扫码或按网页提示登录。未弹出登录框时，请点击网页右上角的「登录」。':
+    $('#loginOverlay').classList.toggle('quickLogin',mode==='login')
+    $('#loginPage').hidden=mode!=='login'
+    $('#officialHeading').textContent=mode==='login'||mode==='loginPage'?'登录虎牙':room.name+(mode==='watch'?' · 官方播放器':' · 虎牙互动')
+    $('#portalHelp').textContent=mode==='login'?'用虎牙 App 扫码或按提示登录，成功后自动返回同屏。登录框未显示时，可选「原页登录」。':
+      mode==='loginPage'?'在虎牙直播间内完成登录。未弹出登录框时，请点击网页右上角的「登录」。':
       mode==='watch'?'在虎牙播放器中选择当前账号可用的画质。此处的选择只用于原页，返回后恢复同屏播放。':
       '这是虎牙官方直播间，互动对象为 '+room.name+'。完成后点「返回同屏」。'
     $('main').inert=true
@@ -126,10 +156,12 @@ export class HuyaAccount {
     if(!this.signed && !this.checking && !this.s.recheckLogin) return this.open()
     menu($('#account'),'<div class="menuHead">'+esc(this.nickname||'虎牙账号')+'</div>'+
       '<div class="tip">登录状态保留在本机。共用电脑时，请在离开前退出。</div>'+
-      '<button class="choice" id="accountPage">'+icon('CircleUserRound')+'打开虎牙互动页</button>'+
+      '<button class="choice" id="accountPage">'+icon('CircleUserRound')+(this.signed?'打开虎牙互动页':'登录虎牙')+'</button>'+
+      '<button class="choice" id="syncAccount">'+icon('RefreshCw')+'重新同步账号和画质</button>'+
       '<button class="choice" id="switchAccount">'+icon('ArrowLeftRight')+'切换账号</button>'+
       '<button class="choice" id="logout">'+icon('LogOut')+'退出本机登录</button>',()=>{
       $('#accountPage').onclick=()=>this.open(this.signed?'full':'login')
+      $('#syncAccount').onclick=()=>this.resync()
       $('#switchAccount').onclick=()=>this.signOut(true)
       $('#logout').onclick=()=>this.signOut(false)
     },238)
@@ -157,38 +189,45 @@ export class HuyaAccount {
       else toast('已退出本机的虎牙账号')
       return
     }
-    if(v.type!=='portal'||this.clearing||!this.key||this.key!==(this.panel||'dock')+'|'+v.room) return
+    if(v.type!=='portal'||this.clearing||!this.key||this.key!==v.mode+'|'+v.room) return
     if(v.status==='error') return this.problem('无法加载虎牙页面，请重试')
-    if(v.mode!==(this.panel||'dock')) return
     if(v.status==='signed') {
       clearTimeout(this.expiry)
       const wasSigned=this.signed
+      const checking=this.checking
       this.signed=this.s.recheckLogin=true
       this.checking=false
       this.nickname=v.nick||this.nickname
-      if(!wasSigned) {
-        this.save()
-        this.refreshPlayers('restart')
-      }
-      if(this.panel==='login') {
+      if(!wasSigned) this.save()
+      if(!wasSigned || checking) this.refreshPlayers(wasSigned?'resync':'restart')
+      if(this.panel==='login' || this.panel==='loginPage') {
         this.close()
         toast('已登录虎牙，正在更新画质选项')
         return
       }
-      if(v.composer || this.panel) clearTimeout(this.waiting)
+      if(v.composer || this.panel || checking) clearTimeout(this.waiting)
       this.paint()
+      if(wasSigned && checking) toast('已同步虎牙账号，正在更新画质选项')
       if(!this.panel && v.challenge) this.open('full')
-    } else if(v.status==='guest') {
-      if(this.panel) clearTimeout(this.waiting)
+      return
+    }
+    if(this.panel==='login') {
+      if(v.opened) clearTimeout(this.waiting)
+      else if(this.loginVisible) {
+        $('#huyaPane span').textContent='正在核对登录状态…'
+        this.waiting=setTimeout(()=>this.problem('登录框已关闭，请重试或选择「原页登录」'),6000)
+      }
+      this.loginVisible=!!v.opened
+    } else if(this.panel || (this.checking && v.status==='guest')) clearTimeout(this.waiting)
+    if(v.status==='guest' && (this.signed || this.checking)) {
       clearTimeout(this.expiry)
       this.expiry=setTimeout(()=>{
         if(!this.signed && !this.checking) return
-        const refresh=this.signed
         this.signed=this.checking=this.s.recheckLogin=false
         this.nickname=''
         this.save()
         this.paint()
-        if(refresh) this.refreshPlayers('restart')
+        this.refreshPlayers('restart')
         toast('虎牙登录已失效，请重新登录')
       },3200)
     }

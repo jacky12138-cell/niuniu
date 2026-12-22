@@ -1,16 +1,16 @@
-name: Publish NiuNiu Live v1.1.0
+name: Publish NiuNiu Live v1.2.0
 
 on:
   push:
     branches: [main]
-    paths: [docs/releases/v1.1.0.md]
+    paths: [docs/releases/v1.2.0.md]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: niuniu-release-v1.1.0
+  group: niuniu-release-v1.2.0
   cancel-in-progress: false
 
 jobs:
@@ -19,8 +19,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     env:
-      TAG: v1.1.0
-      ZIP: niuniu-live-1.1.0-windows-x64.zip
+      TAG: v1.2.0
+      ZIP: niuniu-live-1.2.0-windows-x64.zip
     steps:
       - uses: actions/checkout@v6
         with:

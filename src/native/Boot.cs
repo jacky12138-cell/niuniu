@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("牛牛同屏")]
 [assembly: AssemblyProduct("牛牛同屏")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 internal static class Boot {
     internal static readonly string Home = Path.Combine(Environment.GetFolderPath(

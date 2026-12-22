@@ -50,6 +50,8 @@ test('tier labels come from the live menu, with access checks refreshed in-place
   assert.deepEqual(r.clicks,[])
   r.tiers[1].enabled=1
   r.select('蓝光8M')
+  r.tiers[0].querySelector('.bitrate-right-btn').hidden=true
+  assert.equal(r.sample().qualityOptions[0].locked,false)
   assert.equal(r.sample().qualityOptions[1].locked,false)
   assert.deepEqual(r.clicks,['蓝光8M'])
 })
@@ -85,4 +87,31 @@ test('the shell separates exact room tiers from smart mode and falls back on ref
   assert.equal(notices.length,1)
   assert.equal(p.manual,'default')
   assert.equal(p.rate,'流畅')
+})
+
+test('a first-party room keeps its player on focus, and drops it when paused',t=>{
+  globalThis.window={addEventListener(){},removeEventListener(){}}
+  const sent=[]
+  const room={id:'116864',state:'ON',liveId:'one'}
+  const p=new LivePlayer({},room,{
+    send:m=>sent.push(m),layout(){},changed(){},overlay:()=>({live:true}),
+    backup:()=>false,config:()=>({quality:'auto',count:4,direct:true})
+  })
+  t.after(()=>{p.destroy();delete globalThis.window})
+  p.connect()
+  const first=p.nativeToken
+  assert.ok(first>0)
+  assert.equal(sent[0],'nativeOpen|116864|'+first)
+  p.update(room)
+  p.manual='huya:超清'
+  p.audio(true,35)
+  const cfg=JSON.parse(sent.at(-1).split('|')[2])
+  assert.deepEqual([cfg.token,cfg.id,cfg.quality,cfg.exact,cfg.on,cfg.volume],[first,room.id,'超清',true,true,.35])
+  assert.equal(sent.filter(m=>m.startsWith('nativeOpen')).length,1)
+  p.pause(true)
+  assert.equal(sent.at(-1),'nativeClose|116864|'+first)
+  assert.equal(p.nativeToken,0)
+  p.paused=false
+  p.connect()
+  assert.notEqual(p.nativeToken,first)
 })

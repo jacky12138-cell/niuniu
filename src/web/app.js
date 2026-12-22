@@ -2,6 +2,7 @@ import { roster } from './resources.js'
 import { readRooms } from './huya.js'
 import { layouts,live,fit,place,geometry } from './layout.js'
 import { LivePlayer } from './player.js'
+import { playerLayout } from './surfaces.js'
 import { audioPlan,roomLevel } from './audio.js'
 import { Messages } from './messages.js'
 import { HuyaAccount } from './account.js'
@@ -18,6 +19,7 @@ const rooms=()=>[...byId.values()]
 const active=()=>byId.get(s.focus)
 const grid=$('#grid')
 const tiles=new Map()
+const surfaceLayout=playerLayout(tiles,send)
 const excluded=new Set()
 let audioQueued=false
 const save=()=>{ if(started) storeSettings(s) }
@@ -32,7 +34,8 @@ const qualities=[
 const messages=new Messages(s,save,id=>focus(id),id=>tiles.get(id)?.player.configure())
 const onStage=()=>s.ids.map(id=>byId.get(id)).filter(Boolean)
 const visibleCount=()=>s.layout===11?Math.max(1,s.ids.length):s.layout
-const hiddenLeft=()=>s.hideLeft||clean||full
+const narrowRail=matchMedia('(max-width:1130px)')
+const compactLeft=()=>s.hideLeft || (narrowRail.matches && !s.expandNarrow)
 const hiddenRight=()=>s.hideRight||clean||full
 const account=new HuyaAccount(s,save,action=>{
   let delay=0
@@ -40,7 +43,7 @@ const account=new HuyaAccount(s,save,action=>{
     if(player.paused) continue
     if(action==='stop') player.stop()
     else {
-      player.manual='default'
+      if(action==='restart' && player.nativeToken && account.signed && player.data.account==='signed') continue
       player.update(player.room,delay,true)
       delay+=480
     }
@@ -50,6 +53,7 @@ const account=new HuyaAccount(s,save,action=>{
 const availableAudio=()=>[...tiles].filter(([,t])=>live(t.player.room)&&!t.player.paused).map(([id])=>id)
 let outputOn
 function syncAudio(onlyRoom) {
+  surfaceLayout()
   const plan=audioPlan(s,availableAudio(),excluded)
   const on=plan.volumes.size>0
   if(outputOn!==on) {
@@ -178,6 +182,7 @@ function metrics() {
     detail.textContent=p.state==='playing'||p.state==='buffer'?
       [q.width+' × '+q.height,fps+' FPS',q.buffer>0?'缓冲 '+q.buffer.toFixed(1)+' s':'',
        '丢帧 '+(q.drops*100/Math.max(1,q.frames)).toFixed(1)+'%'].filter(Boolean).join('\n'):''
+    if(p.nativeToken) p.configure()
   }
   $('#speed').innerHTML=reading
 }
@@ -191,12 +196,15 @@ function statusTime() {
 function listItem(r) {
   const inGrid=s.ids.includes(r.id)&&started
   const selected=r.id===s.focus&&started
-  const op=inGrid?(tiles.get(r.id)?.player.audible?eq:icon('Check',15)):icon('Plus',15)
+  const listening=inGrid && tiles.get(r.id)?.player.audible
+  const op=inGrid?(listening?eq:icon('Check',15)):icon('Plus',15)
   const badge=r.state==='ON'?'<i class="livePin"></i>':''
   const secondary=r.stale?'状态待重试':r.state==='WAIT'?'获取状态中':r.state==='REPLAY'?'重播中':r.state==='OFF'?'未开播':esc(r.game)
   const sub=secondary+(live(r)&&r.heat?' <span>'+icon('Flame',12)+heat(r.heat)+'</span>':'')
   const title=inGrid?'切到此画面':live(r)?(s.ids.filter(Boolean).length<visibleCount()?'加入同屏':'替换主画面'):'查看房间'
+  const label=[r.name,r.state==='ON'?'直播中':secondary,selected?'主画面':'',listening?'收听中':'',title].filter(Boolean).join('，')
   return '<button class="person '+(inGrid?'included ':'')+(selected?'selected ':'')+(live(r)?'':'away')+'" draggable="true" data-id="'+r.id+
+    '" aria-label="'+esc(label)+'" aria-current="'+selected+
     '" title="'+esc(r.name+' · '+r.number+'\n'+(r.title?r.title+'\n':'')+title)+'"><div class="photo">'+avatar(r)+badge+
     '</div><span class="meta"><strong>'+esc(shortName(r))+(r.name.endsWith('【牛牛】')?'<span class="suffix">【牛牛】</span>':'')+'</strong><small>'+sub+'</small></span><i class="add">'+op+'</i></button>'
 }
@@ -267,6 +275,7 @@ function showFloating() {
   movingTimer=setTimeout(()=>document.body.classList.remove('moving'),2100)
 }
 function position() {
+  surfaceLayout()
   const n=visibleCount()
   const {cols,rows,large}=geometry(n,grid.clientWidth>grid.clientHeight*1.68)
   grid.style.setProperty('--cols',cols)
@@ -299,12 +308,16 @@ function chooseQuality(anchor,player) {
         esc(t.label==='自动'?'虎牙自动':t.label)+'</span><small class="tierState">'+
         (t.locked?esc(t.reason):current?'播放中':'')+'</small></button>'
     }).join('')
+    if(account.signed && tiers.some(t=>t.reason==='需登录'))
+      rows+='<button class="choice accountQuality" id="syncQuality">'+icon('RefreshCw',16)+'重新同步此房间</button>'
     if(tiers.some(t=>t.locked) || account.signed)
       rows+='<button class="choice accountQuality" id="checkQuality">'+icon(account.signed?'Expand':'LogIn',16)+
         (account.signed?'在虎牙原页选画质':'登录虎牙查看权限')+'</button>'
   }
   menu(anchor,'<div class="menuHead">'+(player?'当前画质':'全局画质')+'</div>'+rows,el=>{
     const prompt=el.querySelector('#checkQuality')
+    const sync=el.querySelector('#syncQuality')
+    if(sync) sync.onclick=()=>{closeMenu();player.reload();toast('正在更新此房间的画质选项')}
     if(prompt) prompt.onclick=()=>account.open(account.signed?'watch':'login',player.room)
     el.querySelectorAll('button[data-mode]').forEach(b=>b.onclick=()=>{
       const mode=b.dataset.mode
@@ -333,6 +346,7 @@ function tileStatus(p) {
     }
   }
   t.el.dataset.state=state
+  if(p.nativeToken) {p.configure();surfaceLayout()}
   const r=p.room
   const label=esc(p.currentRate?.label||'画质')
   t.rate.innerHTML=label+icon('ChevronDown',12)
@@ -382,8 +396,16 @@ function createTile(r) {
       }
       return current
     },changed:tileStatus,qualityNotice:message=>toast(r.name+' · '+message,3400),
+    send,layout:surfaceLayout,
+    overlay:p=>({live:p.state==='playing'||p.state==='buffer',buffer:p.state==='buffer',
+      detail:stats?get('.detail').textContent:'',full}),
+    tiersChanged:p=>{
+      const anchor=get('.rate')
+      if(anchor.classList.contains('opened')) {closeMenu();chooseQuality(anchor,p)}
+    },
     backup:id=>messages.needsBackup(id),fallback:(room,items)=>messages.fallback(room,items),
-    config:()=>({quality:s.quality,count:visibleCount(),large:zoom?s.focus===r.id:s.layout===6&&s.ids[0]===r.id})
+    config:()=>({quality:s.quality,count:visibleCount(),large:zoom?s.focus===r.id:s.layout===6&&s.ids[0]===r.id,
+      direct:!!(window.nnTestDirect||account.signed||account.checking)})
   })
   const t={el,player,rate:get('.rate'),detail:get('.detail'),mask:get('.mask'),sound:get('[data-action="sound"]'),
     slider:get('.roomVolume'),percent:get('.roomFader span'),
@@ -431,7 +453,7 @@ function render() {
       el.innerHTML=icon('Plus',25)+'<span>选择主播</span>'
       el.onclick=()=>{
         if(full) send('full')
-        chosenSlot=i;s.hideLeft=false;clean=false
+          chosenSlot=i;clean=false
         sides()
         all('.empty').forEach(x=>x.classList.toggle('target',el===x))
         toast('从左侧选择主播，也可以直接拖进来')
@@ -507,10 +529,19 @@ function reloadAll() {
   toast('正在重新连接同屏画面')
 }
 function sides() {
-  document.body.classList.toggle('noLeft',hiddenLeft())
+  const compact=compactLeft()
+  document.body.classList.toggle('noLeft',clean||full)
+  $('#rail').classList.toggle('compact',compact)
+  const toggle=$('#hideLeft')
+  setIcon(toggle,compact?'PanelLeftOpen':'PanelLeftClose',compact?'展开主播栏 (L)':'收起为头像栏 (L)')
+  toggle.setAttribute('aria-expanded',String(!compact))
+  if(compact && $('#query').value) {
+    $('#query').value=''
+    renderList()
+  }
   document.body.classList.toggle('noRight',hiddenRight())
   document.body.classList.toggle('full',full)
-  $('#restoreLeft').hidden=!hiddenLeft()
+  $('#restoreLeft').hidden=!clean
   $('#restoreRight').hidden=!hiddenRight()
   $('#clean').title=clean?'恢复两侧栏 (T)':'隐藏两侧栏 (T)'
   header();updateChat();save()
@@ -518,12 +549,34 @@ function sides() {
 function side(key,hidden) {
   clean=false
   s[key]=hidden
+  if(key==='hideLeft' && narrowRail.matches) s.expandNarrow=!hidden
   sides()
 }
 function viewStats() {
   stats=!stats
   document.body.classList.toggle('stats',stats)
   metrics();header()
+  if(!stats) for(const {player:p} of tiles.values()) if(p.nativeToken) p.configure()
+}
+function playerMessage({id,token,report}) {
+  const t=tiles.get(id)
+  if(!t || !token || t.player.nativeToken!==token) return
+  let d
+  try {d=JSON.parse(report)} catch {return}
+  if(!d?.stage) return
+  if(d.stage==='failed') return t.player.retry()
+  if(d.stage!=='control') return t.player.sample(d)
+  if(account.panel || account.clearing) return
+  switch(d.action) {
+    case 'move': if(zoom||full) showFloating();break
+    case 'closeMenu': closeMenu();$('#query').blur();send('focusShell');break
+    case 'focus': focus(id);break
+    case 'zoom': toggleZoom(id);break
+    case 'pause': t.player.pause(!t.player.paused);recountPaused();break
+    case 'retry': t.player.reload();recountPaused();break
+    case 'remove': remove(id);break
+    case 'open': account.open('full',t.player.room);break
+  }
 }
 function help() {
   const shortcuts=[['切换主画面','1 – 9'],['放大或还原当前画面','双击 / Enter'],['暂停或继续','空格'],['静音','M'],
@@ -531,7 +584,7 @@ function help() {
   menu($('#keys'),'<div class="menuHead">观看设置</div><label class="setting">记住上次观看的主播<input id="remember" type="checkbox" '+(s.remember?'checked':'')+'></label>'+
     '<div class="tip">点左侧主播加入同屏，满屏时替换主画面。拖动主播或画面底栏可交换位置。全部模式跟随开播状态。</div>'+
     '<div class="menuHead">快捷键</div>'+shortcuts.map(([name,k])=>'<div class="shortcut">'+name+'<kbd>'+k+'</kbd></div>').join('')+
-    '<div class="menuSub version">牛牛同屏 1.1.0 · 虎牙直播</div>',()=>{
+    '<div class="menuSub version">牛牛同屏 1.2.0 · 虎牙直播</div>',()=>{
     $('#remember').onchange=e=>{s.remember=e.target.checked;save()}
   },302)
 }
@@ -547,7 +600,8 @@ function initEvents() {
   $('#pauseAll').onclick=pauseAll
   $('#reload').onclick=reloadAll
   $('#update').onclick=()=>update(true)
-  $('#hideLeft').onclick=()=>side('hideLeft',true)
+  $('#hideLeft').onclick=()=>side('hideLeft',!compactLeft())
+  narrowRail.addEventListener('change',sides)
   $('#hideRight').onclick=()=>side('hideRight',true)
   $('#restoreLeft').onclick=()=>side('hideLeft',false)
   $('#restoreRight').onclick=()=>side('hideRight',false)
@@ -614,10 +668,10 @@ function initEvents() {
     if(e.repeat && !key.startsWith('arrow')) return
     const cmd={
       ' ':pauseAll,m:mute,r:reloadAll,t:()=>$('#clean').click(),b:()=>side('hideRight',!hiddenRight()),
-      l:()=>side('hideLeft',!hiddenLeft()),i:viewStats,f11:()=>send('full'),f:()=>send('full'),
+      l:()=>side('hideLeft',!(clean||compactLeft())),i:viewStats,f11:()=>send('full'),f:()=>send('full'),
       arrowup:()=>loudness(s.volume+5),arrowdown:()=>loudness(s.volume-5),
       enter:()=>toggleZoom(),escape:()=>{if(zoom)toggleZoom();else if(full)send('full');else if(clean){clean=false;sides()}},
-      '/':()=>{if(full)send('full');side('hideLeft',false);$('#rail').classList.add('searching');$('#query').focus()}
+      '/':()=>{if(full)send('full');side('hideLeft',false);$('#query').focus()}
     }[key]
     if(cmd) {e.preventDefault();cmd()}
     else if(/^[1-9]$/.test(key)) focus(s.ids[Number(key)-1])
@@ -625,11 +679,13 @@ function initEvents() {
   new ResizeObserver(position).observe(grid)
   chrome.webview.addEventListener('message',e=>{
     const v=e.data
+    if(v.type==='player') return playerMessage(v)
     if(v.type==='portal'||v.type==='signedOut') return account.receive(v)
     if(v.type==='data') return info.answer(v)
     if(v.type==='error') return toast(v.message)
     if(v.type==='window') {
       full=v.full
+      for(const {player:p} of tiles.values()) if(p.nativeToken) p.configure()
       document.body.classList.toggle('maximized',v.max||full)
       setIcon($('#max'),v.max?'Copy':'Square',v.max?'还原':'最大化')
       $('#pin').classList.toggle('active',v.pin)
@@ -639,7 +695,6 @@ function initEvents() {
   })
 }
 initEvents()
-$('#query').addEventListener('blur',()=>setTimeout(()=>$('#rail').classList.remove('searching'),180))
 send('ready')
 sides();syncAudio();renderList();header()
 update()

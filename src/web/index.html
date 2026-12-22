@@ -47,7 +47,7 @@
         <h2>我的主播</h2><span class="count" id="count"></span>
         <div class="grow"></div>
         <button id="update" data-icon="RefreshCw" title="更新开播状态"></button>
-        <button id="hideLeft" data-icon="PanelLeftClose" title="收起主播栏 (L)"></button>
+        <button id="hideLeft" data-icon="PanelLeftClose" title="收起为头像栏 (L)" aria-controls="roster" aria-expanded="true"></button>
       </div>
       <label class="search"><i data-icon="Search"></i><input type="search" id="query" placeholder="搜索主播或房间号" autocomplete="off" maxlength="40"><kbd>/</kbd></label>
       <div id="roster" class="scroll"></div>
@@ -102,10 +102,11 @@
         <i data-icon="ShieldCheck"></i><strong id="officialHeading">登录虎牙</strong>
         <span class="origin">https://www.huya.com</span>
         <span class="grow"></span>
+        <button id="loginPage" class="withtext" title="打开虎牙原页，手动点击登录" hidden>原页登录</button>
         <button id="refreshPortal" title="重新加载虎牙页面" data-icon="RefreshCw"></button>
         <button id="closePortal" class="withtext">返回同屏<i data-icon="X"></i></button>
       </div>
-      <div id="huyaPane"><span>正在打开虎牙官方页面…</span></div>
+      <div id="huyaPane"><span role="status">正在打开虎牙官方页面…</span></div>
       <div id="portalHelp">请在虎牙官方页面完成登录。如果没有弹出登录框，请点击网页右上角的「登录」。</div>
     </section>
   </div>

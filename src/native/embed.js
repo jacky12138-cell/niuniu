@@ -1,10 +1,12 @@
-// This script runs inside a whitelisted Huya room frame, never inside the shell.
+// Guest frames and first-party player windows share the same media controls.
 // Navigation, media delivery and selection permissions remain with the site player.
-if(window===window.top || window.parent!==window.top || location.origin!=='https://www.huya.com') return
+const direct=typeof overlayFactory==='function'
+if(location.origin!=='https://www.huya.com'||(direct?window!==window.top:window===window.top||window.parent!==window.top)) return
 const id=location.pathname.slice(1)
 if(!allow.includes(id)) return
 const shell='https://niuniu.local'
-const post=payload=>parent.postMessage({kind:'nn-video',id,...payload},shell)
+const post=payload=>direct?window.chrome.webview.postMessage(payload):parent.postMessage({kind:'nn-video',id,...payload},shell)
+const overlay=direct?overlayFactory(action=>post({stage:'control',action})):null
 const config={on:false,volume:.4,quality:'流畅',exact:false}
 const $=sel=>document.querySelector(sel)
 const $$=sel=>Array.from(document.querySelectorAll(sel))
@@ -108,7 +110,10 @@ function tierName(text) {
 function qualityMenu() {
   const menu=new Map()
   for(const el of $$('.player-videotype-list li')) {
-    const badge=el.querySelector('.bitrate-right-btn')
+    const raw=el.querySelector('.bitrate-right-btn')
+    // Huya can retain the old prompt in the DOM while refreshing a room.
+    const badge=raw && !raw.hidden && raw.getAttribute?.('aria-hidden')!=='true' &&
+      (!raw.isConnected || getComputedStyle(raw).display!=='none') ? raw : null
     const label=tierName(el.querySelector('span')?.textContent || (!badge && el.textContent) || '')
     if(!label || menu.size>=16) continue
     const hint=badge?.textContent||''
@@ -150,8 +155,9 @@ function quality(label,v,menu) {
   tries++
   target.el.click()
 }
-addEventListener('message',e=>{
-  if(e.origin!==shell||e.source!==parent||e.data?.kind!=='nn-set'||e.data.id!==id) return
+function configure(e){
+  if(e.data?.kind!=='nn-set'||e.data.id!==id) return
+  if(overlay && e.data.ui) overlay(e.data.ui)
   const {on,volume,quality}=e.data
   config.backup=e.data.backup===true
   fallbackChat()
@@ -166,6 +172,10 @@ addEventListener('message',e=>{
   }
   mix()
   $$('video,audio').forEach(audio)
+}
+if(direct) window.chrome.webview.addEventListener('message',configure)
+else addEventListener('message',e=>{
+  if(e.origin===shell && e.source===parent) configure(e)
 })
 function sample() {
   style()
@@ -180,7 +190,10 @@ function sample() {
   const qualityOptions=Array.from(menu.values(),({label,locked,reason})=>({label,locked,reason}))
   const qualityError=ready?quality(label,v,menu):undefined
   const q=v.getVideoPlaybackQuality()
+  const account=direct?($('#J_duyaHeaderRight a[class*="UserHd--"]')?'signed':
+    $('#J_duyaHeaderRight a[class*="LoginHd--"]')?'guest':'pending'):'frame'
   post({stage:ready?'live':'intro',width:v.videoWidth,height:v.videoHeight,time:v.currentTime,
+    account,
     faders:[...faders].map(ref=>ref.deref()).filter(n=>n?.context.state==='running').map(n=>n.gain.value),
     frames:q.totalVideoFrames,drops:q.droppedVideoFrames,buffer:v.buffered.length?Math.max(0,v.buffered.end(v.buffered.length-1)-v.currentTime):0,
     paused:v.paused,muted:v.muted,volume:v.volume,quality:label,qualityOptions,qualityError,selected:lastChoice})

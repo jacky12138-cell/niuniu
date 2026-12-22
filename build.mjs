@@ -66,6 +66,7 @@ embed('dev/webview2/runtimes/win-x64/native/WebView2Loader.dll','WebView2Loader.
 embed('src/rooms.txt','rooms.txt')
 embed('src/native/embed.js','embed.js')
 embed('src/native/official.js','official.js')
+embed('src/native/tile-overlay.js','tile-overlay.js')
 embed('dev/build/resources.js','web/resources.js')
 embed('dev/build/mark.png','web/mark.png')
 embed(out+'/第三方许可.txt','web/licenses.txt')

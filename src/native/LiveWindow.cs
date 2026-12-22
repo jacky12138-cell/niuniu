@@ -71,6 +71,7 @@ internal sealed partial class LiveWindow : Form {
         SizeChanged+=delegate { WindowInfo(); };
         FormClosed+=delegate {
             ending.Cancel();
+            DropPlayers();
             CloseAccountView();
             accountTick.Dispose();
             http.Dispose();
@@ -176,6 +177,8 @@ internal sealed partial class LiveWindow : Form {
             c.WebMessageReceived+=MessageFromUi;
 #if CHECK
             c.IsMuted=true;
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"--direct")>=0)
+                await c.AddScriptToExecuteOnDocumentCreatedAsync("if(window===top && location.origin==='https://niuniu.local') window.nnTestDirect=true;");
             c.IsDocumentPlayingAudioChanged+=(o,a)=>{
                 File.AppendAllText("audio.txt",DateTime.Now.ToString("HH:mm:ss")+" "+c.IsDocumentPlayingAudio+"\n");
             };
@@ -197,6 +200,19 @@ internal sealed partial class LiveWindow : Form {
             case "sound": mainSound=a.Length==2 && a[1]=="on"; RouteSound(); break;
 #endif
             case "ready": WindowInfo(); break;
+            case "focusShell": web.Focus(); break;
+            case "nativeOpen":
+                if(a.Length==3 && allowed.Contains(a[1]) && Int32.TryParse(a[2],out n)) await StartPlayer(a[1],n);
+                break;
+            case "nativeSet":
+                if(a.Length==3) SetPlayer(a[1],a[2]);
+                break;
+            case "nativeClose":
+                if(a.Length==3 && Int32.TryParse(a[2],out n)) DropPlayer(a[1],n);
+                break;
+            case "nativeLayout":
+                if(a.Length==2) LayoutPlayers(a[1]);
+                break;
             case "portal":
                 if(a.Length==2) await PositionAccount(a[1]);
                 break;
@@ -232,6 +248,7 @@ internal sealed partial class LiveWindow : Form {
                     File.AppendAllText("audio.txt",DateTime.Now.ToString("HH:mm:ss")+" snapshot "+n+" "+web.CoreWebView2.IsDocumentPlayingAudio+"\n");
                     using(var fs=File.Create("screen-"+n+".png"))
                         await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,fs);
+                    if(n==43 || n==57 || n==41) await CapturePlayers(n);
                 }
                 break;
             case "resize":

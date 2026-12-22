@@ -4,7 +4,13 @@
   const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)]
   const errors=[], reports={}, checks=[]
   const interaction=[]
+  let qualitySwitch={status:'pending'}
+  function record(id,report,direct) {
+    if(report.stage==='live'||report.stage==='intro') reports[id]={...report,direct}
+    else if(report.stage==='ready') delete reports[id]
+  }
   host.addEventListener('message',e=>{
+    if(e.data.type==='player') record(e.data.id,JSON.parse(e.data.report),true)
     if(e.data.type==='portal') {
       const {mode,status,room,composer}=e.data
       interaction.push({mode,status,room,composer})
@@ -14,15 +20,15 @@
   addEventListener('error',e=>errors.push(e.message+' '+e.lineno))
   addEventListener('unhandledrejection',e=>errors.push(String(e.reason)))
   addEventListener('message',e=>{
-    if(e.data?.kind==='nn-video' && e.data.stage!=='messages') reports[e.data.id]=e.data
+    if(e.origin==='https://www.huya.com' && e.data?.kind==='nn-video') record(e.data.id,e.data,false)
   })
   const start=Date.now()
   const save=async n=>{
     const players=all('.tile').map(t=>{
       const id=t.dataset.id, v=reports[id]||{}
-      return {id,state:t.dataset.state,level:t.querySelector('.roomVolume')?.valueAsNumber,muted:v.muted,volume:v.volume,gain:v.faders,width:v.width,height:v.height,sec:+(v.time||0).toFixed(2),frames:v.frames,drop:v.drops,buffer:+(v.buffer||0).toFixed(1),quality:v.quality,options:v.qualityOptions,selected:v.selected}
+      return {id,state:t.dataset.state,account:v.account,direct:v.direct,level:t.querySelector('.roomVolume')?.valueAsNumber,muted:v.muted,volume:v.volume,gain:v.faders,width:v.width,height:v.height,sec:+(v.time||0).toFixed(2),frames:v.frames,drop:v.drops,buffer:+(v.buffer||0).toFixed(1),quality:v.quality,options:v.qualityOptions,selected:v.selected}
     })
-    const stats={after:Date.now()-start,errors,checks,interaction,hidden:document.hidden,players,mode:$('#listening [aria-pressed=true]')?.id,audible:all('.tile.audible').length,
+    const stats={after:Date.now()-start,errors,checks,interaction,direct:window.nnTestDirect===true,qualitySwitch,hidden:document.hidden,players,mode:$('#listening [aria-pressed=true]')?.id,audible:all('.tile.audible').length,
       live:all('.person:not(.away)').length,chat:all('.line').length,chatReady:$('#chatState').title,scroll:$('#hold').title,
       heading:$('#stageTitle').textContent,main:$('.selected.tile')?.dataset.id,layout:$('#layouts .active')?.value,win:[innerWidth,innerHeight],
       barOverflow:$('#bar').scrollWidth-innerWidth,rooms:all('.person').length,staged:all('.included').length,download:$('#speed').textContent}
@@ -30,6 +36,32 @@
     await wait(500)
   }
   const click=sel=>{const el=$(sel); if(el)el.click();else errors.push('Missing '+sel)}
+  async function testQualitySwitch() {
+    for(const tile of all('.tile[data-state="playing"]')) {
+      const id=tile.dataset.id, before=reports[id]
+      if(!before?.quality || !before.qualityOptions?.length) continue
+      const tier=before.qualityOptions.slice().reverse().find(t=>t.locked===false && t.label!==before.quality && !/自动|登录|扫码|付费|专享|VIP/i.test(t.label))
+      if(!tier) continue
+      const rate=tile.querySelector('.rate')
+      rate.click()
+      const button=all('#menu [data-mode^="huya:"]:enabled').find(b=>b.dataset.mode==='huya:'+tier.label)
+      if(!button) {
+        dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+        continue
+      }
+      button.click()
+      await wait(7000)
+      const after=reports[id]
+      const ok=after?.stage==='live' && !after.paused && after.quality===tier.label && after.selected===tier.label
+      qualitySwitch={id,from:before.quality,to:tier.label,actual:after?.quality,
+        before:[before.width,before.height],after:[after?.width,after?.height],status:ok?'passed':'failed'}
+      assert('manual quality change confirmed by Huya player',ok)
+      rate.click()
+      click('#menu [data-mode="default"]')
+      return
+    }
+    qualitySwitch={status:'unavailable'}
+  }
   try{
     host.postMessage('resize|1920|1032')
     await wait(1500)
@@ -47,6 +79,15 @@
     assert('11 rooms',all('.person').length===11)
     assert('guest login entry',$('#account').offsetWidth>0 && $('#startChat').offsetWidth>0 && !$('#chatDock').offsetWidth)
     const room=$('.selected.tile').dataset.id
+    // Exercise the same-origin account page without requesting a login dialog.
+    const probed=()=>interaction.some(x=>['probe','roomProbe'].includes(x.mode)&&x.status==='guest')
+    for(const mode of ['probe','roomProbe']) {
+      host.postMessage('portal|'+JSON.stringify({room,mode,x:0,y:0,w:1000,h:580,width:innerWidth,height:innerHeight,hide:true}))
+      for(let i=0;i<40&&!probed();i++) await wait(200)
+      if(probed()) break
+    }
+    assert('Huya account check reports guest',probed())
+    host.postMessage('portal|close')
     click('#official')
     assert('in-app Huya window',$('#huyaPane').offsetHeight>300)
     await wait(11500)
@@ -62,12 +103,41 @@
     query.value='dank'
     query.dispatchEvent(new Event('input'))
     assert('filter by alias',all('.person').length===1 && $('.person')?.dataset.id==='dank1ng')
-    query.value=''
-    query.dispatchEvent(new Event('input'))
+    const avatarsReady=()=>$('#rail').offsetWidth>0 && $('#rail').offsetWidth<=74 &&
+      !$('.person .meta').offsetWidth && $('#hideLeft').offsetWidth>0 &&
+      all('.person .avatar').length===11 && all('.person .avatar').every(a=>a.offsetWidth>=26 && a.offsetHeight>=26)
     click('#hideLeft')
-    assert('collapse',!$('#rail').offsetWidth)
-    click('#restoreLeft')
-    assert('restore',$('#rail').offsetWidth>0)
+    assert('collapse keeps all avatars, even from search',avatarsReady() && !query.value)
+    assert('avatar rail retains live marker',$('.person .livePin')?.offsetWidth>0)
+    assert('avatar rail preference saved',JSON.parse(localStorage.getItem('nn-live-v1')).hideLeft===true)
+    const selectedBefore=$('.person.selected').dataset.id
+    const other=$('.person.included:not(.selected)')
+    other?.querySelector('.avatar').click()
+    assert('avatar changes main room',other && $('.tile.selected').dataset.id===other.dataset.id && $('.person.selected').dataset.id===other.dataset.id)
+    if(other) {
+      const order=()=>all('.tile').sort((a,b)=>a.dataset.slot-b.dataset.slot).map(el=>el.dataset.id)
+      const before=order()
+      const drag=(id,target)=>{
+        const dataTransfer=new DataTransfer()
+        const avatar=$('.person[data-id="'+id+'"] .avatar')
+        const tile=$('.tile[data-id="'+target+'"]')
+        const event=k=>new DragEvent(k,{bubbles:true,cancelable:true,dataTransfer})
+        avatar.dispatchEvent(event('dragstart'))
+        tile.dispatchEvent(event('dragover'))
+        tile.dispatchEvent(event('drop'))
+      }
+      drag(other.dataset.id,selectedBefore)
+      assert('avatar drop exchanges positions',order()[before.indexOf(selectedBefore)]===other.dataset.id)
+      drag(selectedBefore,other.dataset.id)
+      assert('avatar drop restores order',String(order())===String(before))
+    }
+    click('.person[data-id="'+selectedBefore+'"] .avatar')
+    click('#clean')
+    assert('clean mode hides both rails',!$('#rail').offsetWidth && !$('#chat').offsetWidth)
+    click('#clean')
+    assert('clean mode restores avatar rail',avatarsReady())
+    click('#hideLeft')
+    assert('restore full roster',$('#rail').offsetWidth>=190 && $('.person .meta').offsetWidth>0)
     click('#hold')
     assert('hold chat',$('#jump').classList.contains('visible'))
     click('#jump')
@@ -97,6 +167,10 @@
     await wait(2450)
     assert('mix enabled on all available tiles',ids().length===available()&&ids().length>1)
     await save(50)
+    dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))
+    assert('compact listening indicators',avatarsReady() && all('.person .add .equalizer').filter(e=>e.offsetWidth>0).length===ids().length)
+    await save(58)
+    dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))
     click('.tile:nth-child(1) .screen')
     assert('picture focus preserves audio mix',ids().length===available())
     const faders=all('.roomVolume:enabled')
@@ -156,10 +230,13 @@
     click('#layouts [value="11"]')
     await wait(21500)
     await save(43)
-    await wait(17500)
+    const nextCapture=Date.now()+17500
+    await testQualitySwitch()
+    await wait(Math.max(0,nextCapture-Date.now()))
     await save(44)
     const qualityTile=all('.tile').find(t=>reports[t.dataset.id]?.qualityOptions?.length)
     assert('live quality options',!!qualityTile)
+    assert('correct player type',!!qualityTile && reports[qualityTile.dataset.id]?.direct===(window.nnTestDirect===true))
     if(qualityTile) {
       qualityTile.querySelector('.rate').click()
       assert('room menu lists official options',all('#menu [data-mode^="huya:"]').length>0)
@@ -211,6 +288,16 @@
     click('#back')
     host.postMessage('resize|900|570')
     await wait(600)
+    assert('short window shows 11 avatars',avatarsReady() && $('#roster').scrollHeight<=$('#roster').clientHeight+1)
+    click('#hideLeft')
+    assert('expand in narrow window',$('#rail').offsetWidth>=190 && $('#query').offsetWidth>0)
+    host.postMessage('resize|1280|720')
+    await wait(250)
+    host.postMessage('resize|900|570')
+    await wait(250)
+    assert('narrow expansion survives resize',$('#rail').offsetWidth>=190 && $('.person .meta').offsetWidth>0)
+    click('#hideLeft')
+    assert('collapse in narrow window',avatarsReady())
     click('#quality')
     assert('quality menu',all('#menu .choice').length===3)
     assert('narrow toolbar',$('#bar').scrollWidth<=innerWidth)

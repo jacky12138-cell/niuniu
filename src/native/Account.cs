@@ -13,7 +13,7 @@ internal sealed partial class LiveWindow {
     WebView2 accountView;
     readonly Timer accountTick=new Timer { Interval=800 };
     readonly string officialScript=Encoding.UTF8.GetString(Boot.Asset("official.js"));
-    bool checking,clearing,requestLogin,readyToShow;
+    bool checking,clearing,readyToShow;
     int revision;
     string roomId,viewMode,lastReport;
     Rectangle bounds;
@@ -29,6 +29,7 @@ internal sealed partial class LiveWindow {
         bool watch=viewMode=="watch" && readyToShow && official!=null;
         if(official!=null) official.IsMuted=!watch || !mainSound;
         web.CoreWebView2.IsMuted=watch || !mainSound;
+        foreach(var player in players.Values) SetPlayerMute(player);
 #endif
     }
     sealed class Placement {
@@ -64,8 +65,9 @@ internal sealed partial class LiveWindow {
     }
     void AccountFailed() {
         var id=roomId;
+        var mode=viewMode;
         CloseAccountView();
-        Send(new {type="portal",room=id,status="error"});
+        Send(new {type="portal",room=id,mode=mode,status="error"});
     }
     void PlaceView() {
         if(accountView==null) return;
@@ -75,6 +77,9 @@ internal sealed partial class LiveWindow {
         RouteSound();
         if(accountView.Visible) accountView.BringToFront();
     }
+    static bool IsAccountPage(string mode) {
+        return mode=="login" || mode=="probe";
+    }
     async Task PositionAccount(string data) {
         if(clearing) return;
         if(data=="close") { CloseAccountView();return; }
@@ -82,19 +87,23 @@ internal sealed partial class LiveWindow {
         Placement p;
         try {p=json.Deserialize<Placement>(data);} catch {return;}
         if(p==null || !allowed.Contains(p.room) ||
-           !(p.mode=="login" || p.mode=="full" || p.mode=="dock" || p.mode=="watch") ||
+           !(IsAccountPage(p.mode) || p.mode=="loginPage" || p.mode=="roomProbe" || p.mode=="full" || p.mode=="dock" || p.mode=="watch") ||
            p.width<200 || p.height<140 || p.width>30000 || p.height>30000 ||
            p.x<0 || p.y<0 || p.w<100 || p.h<65 || p.w>p.width || p.h>p.height ||
            p.x>p.width-p.w+1 || p.y>p.height-p.h+1) return;
         double x=(double)web.ClientSize.Width/p.width,y=(double)web.ClientSize.Height/p.height;
-        accountZoom=p.mode=="dock"?1:Math.Max(.66,Math.Min(1,p.w/1220.0));
+        bool account=IsAccountPage(p.mode);
+        // Leave room for both versions of Huya's fixed-size login dialog.
+        accountZoom=p.mode=="login"?Math.Max(.25,Math.Min(1,Math.Min(p.w/728.0,p.h/426.0))):
+                    p.mode=="dock" || p.mode=="probe"?1:Math.Max(.66,Math.Min(1,p.w/1220.0));
         bounds=Rectangle.FromLTRB((int)Math.Round(x*p.x),(int)Math.Round(y*p.y),
                (int)Math.Round(x*(p.x+p.w)),(int)Math.Round(y*(p.y+p.h)));
-        suppressed=p.hide;
-        if(roomId!=p.room) CloseAccountView();
+        suppressed=p.hide || p.mode=="roomProbe" || p.mode=="probe";
+        if(roomId!=p.room || (viewMode!=p.mode && (account || IsAccountPage(viewMode) ||
+           p.mode=="loginPage" || viewMode=="loginPage"))) CloseAccountView();
         if(viewMode!=p.mode) {
             revision++; lastReport=null;
-            requestLogin=p.mode=="login";
+            accountTick.Interval=p.mode=="login" || p.mode=="loginPage"?250:800;
             viewMode=p.mode;
             readyToShow=false;
         }
@@ -122,10 +131,13 @@ internal sealed partial class LiveWindow {
             c.Settings.IsStatusBarEnabled=false;
             c.Settings.AreBrowserAcceleratorKeysEnabled=false;
             c.Settings.IsSwipeNavigationEnabled=false;
-            var url=Huya+roomId;
+            var page=Huya+(account?"g":roomId);
+            var url=page+(p.mode=="login" || p.mode=="loginPage"?"?evt_fe=login":"");
             c.NavigationStarting+=(o,a)=>{
                 Uri uri;
-                if(!Uri.TryCreate(a.Uri,UriKind.Absolute,out uri)||uri.GetLeftPart(UriPartial.Path)!=url) {
+                if(child!=accountView || !Uri.TryCreate(a.Uri,UriKind.Absolute,out uri) ||
+                   uri.GetLeftPart(UriPartial.Path)!=page ||
+                   (account && uri.Query.Length>0 && (p.mode!="login" || uri.Query!="?evt_fe=login"))) {
                     a.Cancel=true;return;
                 }
                 revision++;
@@ -137,6 +149,11 @@ internal sealed partial class LiveWindow {
             c.NewWindowRequested+=(o,a)=>{a.Handled=true;};
             c.PermissionRequested+=(o,a)=>{a.State=CoreWebView2PermissionState.Deny;};
             c.DownloadStarting+=(o,a)=>{a.Cancel=true;};
+            // A slow script on the page can postpone DOMContentLoaded even
+            // though the account header or sign-in dialog is already ready.
+            c.ContentLoading+=(o,a)=>{
+                if(child==accountView && account) accountTick.Start();
+            };
             c.DOMContentLoaded+=(o,a)=>{
                 if(child!=accountView) return;
                 accountTick.Start();
@@ -156,24 +173,25 @@ internal sealed partial class LiveWindow {
         checking=true;
         try {
             var c=accountView.CoreWebView2;
-            string call="("+officialScript+"\n)("+json.Serialize(roomId)+","+json.Serialize(viewMode)+","+(requestLogin?"true":"false")+")";
+            string call="("+officialScript+"\n)("+json.Serialize(roomId)+","+json.Serialize(viewMode)+")";
             string result=await c.ExecuteScriptAsync(call);
             if(old!=revision || accountView==null || result==null || result.Length>1024) return;
             var report=json.Deserialize<Report>(result);
             if(report==null || (report.status!="signed" && report.status!="guest" && report.status!="pending")) return;
-            if(report.opened || report.status=="signed") requestLogin=false;
-            bool show=viewMode!="dock" || (report.status=="signed" && report.composer);
+            bool show=viewMode=="login"?report.opened && report.status!="signed":
+                      viewMode=="dock"?report.status=="signed" && report.composer:viewMode!="probe" && viewMode!="roomProbe";
             if(readyToShow!=show) {readyToShow=show;PlaceView();}
             if(result==lastReport) return;
             lastReport=result;
             Send(new {type="portal",room=roomId,mode=viewMode,status=report.status,
-                nick=report.nick,composer=report.composer,challenge=report.challenge});
+                nick=report.nick,opened=report.opened,composer=report.composer,challenge=report.challenge});
         } catch { if(old==revision) AccountFailed(); }
         finally { checking=false; }
     }
     async Task ClearAccount() {
         if(clearing) return;
         clearing=true;
+        DropPlayers();
         CloseAccountView();
         try {
             // Clear only this app's profile. The UI restores its own non-account preferences.

@@ -1,5 +1,6 @@
-// One official player per visible room. The iframe survives focus, size and order changes.
+// One official player per visible room. Keep it alive across layout changes.
 const origin='https://www.huya.com'
+let nextToken=0
 function validTier(value) {
   return typeof value==='string' && value.length>0 && value.length<=24 && !/[<>\x00-\x1f]/.test(value)
 }
@@ -52,8 +53,14 @@ export class LivePlayer {
     this.configure()
   }
   configure() {
-    this.frame?.contentWindow?.postMessage({kind:'nn-set',id:this.room.id,on:this.audible,volume:this.volume,
-      quality:this.rate,exact:this.manual.startsWith('huya:'),backup:this.hooks.backup(this.room.id)},origin)
+    if(!this.nativeToken && !this.frame) return
+    const config={kind:'nn-set',id:this.room.id,on:!!this.audible,volume:this.volume,
+      quality:this.rate,exact:this.manual.startsWith('huya:'),backup:this.hooks.backup(this.room.id)}
+    if(this.nativeToken) {
+      config.token=this.nativeToken
+      config.ui=this.hooks.overlay(this)
+      this.hooks.send('nativeSet|'+this.room.id+'|'+JSON.stringify(config))
+    } else this.frame.contentWindow?.postMessage(config,origin)
   }
   update(room,delay=0,force=false) {
     if(this.dead) return
@@ -65,7 +72,7 @@ export class LivePlayer {
       return
     }
     if(this.paused) {this.status('paused');return}
-    if(!changed && !force && (this.frame||this.timer||this.state==='refreshing')) {
+    if(!changed && !force && (this.nativeToken||this.frame||this.timer||this.state==='refreshing')) {
       this.configure();return
     }
     this.stop()
@@ -77,6 +84,26 @@ export class LivePlayer {
     this.timer=null
     this.data={}
     this.fps=0
+    this.started=this.last=Date.now()
+    this.liveSince=0
+    this.greeted=false
+    this.black=0
+    this.slow=0
+    if(this.hooks.config().direct) {
+      this.nativeToken=++nextToken
+      this.hooks.send('nativeOpen|'+this.room.id+'|'+this.nativeToken)
+      this.hooks.layout()
+      this.configure()
+    } else this.connectFrame()
+    this.watcher=setInterval(()=>{
+      if(document.hidden||this.screen.getClientRects().length===0||
+        (this.nativeToken&&document.body.classList.contains('interacting'))) { this.last=Date.now();return }
+      const lag=Date.now()-this.last
+      if(this.liveSince && lag>4700) this.status('buffer')
+      if(lag>(this.liveSince?14000:this.greeted?30000:17500)) this.retry()
+    },2100)
+  }
+  connectFrame() {
     const f=this.frame=document.createElement('iframe')
     f.sandbox='allow-same-origin allow-scripts allow-presentation'
     f.allow='autoplay; fullscreen'
@@ -92,18 +119,7 @@ export class LivePlayer {
       },1700)
     }
     f.src=origin+'/'+this.room.id
-    this.started=this.last=Date.now()
-    this.liveSince=0
-    this.greeted=false
-    this.black=0
-    this.slow=0
     this.screen.prepend(f)
-    this.watcher=setInterval(()=>{
-      if(document.hidden||this.screen.getClientRects().length===0) { this.last=Date.now();return }
-      const lag=Date.now()-this.last
-      if(this.liveSince && lag>4700) this.status('buffer')
-      if(lag>(this.liveSince?14000:this.greeted?30000:17500)) this.retry()
-    },2100)
   }
   sample(d) {
     this.greeted=true
@@ -113,13 +129,16 @@ export class LivePlayer {
     const now=Date.now(),prev=this.data
     this.data=d
     const old=this.currentRate?.label
-    this.qualityOptions=d.stage==='live'?roomTiers(d.qualityOptions):[]
+    const tiers=d.stage==='live'?roomTiers(d.qualityOptions):[]
+    const tiersChanged=JSON.stringify(tiers)!==JSON.stringify(this.qualityOptions)
+    this.qualityOptions=tiers
     if(validTier(d.qualityError) && this.manual==='huya:'+d.qualityError) {
       this.manual='default'
       this.configure()
       this.hooks.qualityNotice?.('虎牙未切换到该档位，已恢复跟随全局画质')
     }
     this.currentRate={label:d.stage==='live' && validTier(d.quality)?d.quality:this.rate}
+    if(tiersChanged || old!==this.currentRate.label) this.hooks.tiersChanged?.(this)
     const diff=d.frames-(prev.frames||0)
     const elapsed=d.time-(prev.time||0)
     if(elapsed>.5 && diff>0) {
@@ -134,7 +153,8 @@ export class LivePlayer {
         this.status('playing',old!==this.currentRate.label)
       } else this.status('intro')
     }
-    if(d.stage==='live' && !document.hidden && diff>10 && this.screen.getClientRects().length) {
+    if(d.stage==='live' && !document.hidden && diff>10 && this.screen.getClientRects().length &&
+        !(this.nativeToken&&document.body.classList.contains('interacting'))) {
       this.black=(d.drops-(prev.drops||0))>=diff-1?this.black+1:0
       if(this.black>=7) return this.retry()
     }
@@ -149,8 +169,14 @@ export class LivePlayer {
     ++this.generation
     clearTimeout(this.timer);clearTimeout(this.noPage);clearInterval(this.watcher)
     this.timer=null
+    if(this.nativeToken) {
+      this.hooks.send('nativeClose|'+this.room.id+'|'+this.nativeToken)
+      this.nativeToken=0
+      this.hooks.layout()
+    }
     this.frame?.remove()
     this.frame=null
+    this.currentRate=null
     this.qualityOptions=[]
     this.data={}
     this.fps=0
