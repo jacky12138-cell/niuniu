@@ -1,6 +1,11 @@
 ;(async()=>{
   const host=chrome.webview
   const wait=ms=>new Promise(r=>setTimeout(r,ms))
+  const until=async (predicate,ms)=>{
+    const deadline=Date.now()+ms
+    while(!predicate() && Date.now()<deadline) await wait(200)
+    return predicate()
+  }
   const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)]
   const errors=[], reports={}, checks=[]
   const interaction=[]
@@ -31,7 +36,7 @@
     const stats={after:Date.now()-start,errors,checks,interaction,direct:window.nnTestDirect===true,qualitySwitch,hidden:document.hidden,players,mode:$('#listening [aria-pressed=true]')?.id,audible:all('.tile.audible').length,
       live:all('.person:not(.away)').length,chat:all('.line').length,chatReady:$('#chatState').title,scroll:$('#hold').title,
       heading:$('#stageTitle').textContent,main:$('.selected.tile')?.dataset.id,layout:$('#layouts .active')?.value,win:[innerWidth,innerHeight],
-      barOverflow:$('#bar').scrollWidth-innerWidth,rooms:all('.person').length,staged:all('.included').length,download:$('#speed').textContent}
+      theme:document.documentElement.dataset.theme,barOverflow:$('#bar').scrollWidth-innerWidth,rooms:all('.person').length,staged:all('.included').length,download:$('#speed').textContent}
     host.postMessage('save|'+n+'|'+JSON.stringify(stats,null,2))
     await wait(500)
   }
@@ -50,11 +55,23 @@
         continue
       }
       button.click()
-      await wait(7000)
+      // The menu changes before the new stream starts. Wait for playback
+      // and two progressing samples, even when the CDN switches slowly.
+      let atTier
+      const confirmed=await until(()=>{
+        const frame=reports[id]
+        if(!frame || frame.stage!=='live' || frame.paused || frame.quality!==tier.label ||
+           frame.selected!==tier.label || !frame.width || !frame.frames) return false
+        if(tier.label==='超清' && before.width<=820 && frame.width<=before.width) return false
+        if(atTier && frame.frames>atTier.frames && frame.time>atTier.time) return true
+        atTier=frame
+        return false
+      },17000)
       const after=reports[id]
-      const ok=after?.stage==='live' && !after.paused && after.quality===tier.label && after.selected===tier.label
+      const ok=confirmed && after?.stage==='live' && !after.paused && after.quality===tier.label && after.selected===tier.label
       qualitySwitch={id,from:before.quality,to:tier.label,actual:after?.quality,
-        before:[before.width,before.height],after:[after?.width,after?.height],status:ok?'passed':'failed'}
+        before:[before.width,before.height],after:[after?.width,after?.height],selected:after?.selected,
+        paused:after?.paused,status:ok?'passed':'failed'}
       assert('manual quality change confirmed by Huya player',ok)
       rate.click()
       click('#menu [data-mode="default"]')
@@ -68,34 +85,42 @@
     assert('calf icon loaded',$('.brand img').naturalWidth===128 && $('.brand img').src.endsWith('mark.png'))
     assert('default single', $('#solo').getAttribute('aria-pressed')==='true')
     const overflow=[]
-    for(const width of [880,961,1131,1280,1321,1381,1471,1600,1700,1800,1861,1920]) {
+    for(const width of [880,961,1131,1201,1280,1321,1381,1471,1600,1700,1800,1861,1920]) {
       host.postMessage('resize|'+width+'|'+(width>=1600?1032:760))
       await wait(200)
-      if($('#bar').scrollWidth>innerWidth) overflow.push([innerWidth,$('#bar').scrollWidth])
+      const themeButton=$('#theme').getBoundingClientRect()
+      if($('#bar').scrollWidth>innerWidth || themeButton.width<28 || themeButton.right>innerWidth)
+        overflow.push([innerWidth,$('#bar').scrollWidth,themeButton.width])
     }
     assert('toolbar fits '+JSON.stringify(overflow),!overflow.length)
-    await wait(12800)
+    // A slow first metadata batch can replace all four provisional tiles.
+    const playing=()=>all('.tile[data-state="playing"]').length>=2 && $('.selected.tile')?.dataset.state==='playing'
+    await until(playing,31000)
+    assert('live rooms ready before account checks',playing())
     await save(40)
     assert('11 rooms',all('.person').length===11)
     assert('guest login entry',$('#account').offsetWidth>0 && $('#startChat').offsetWidth>0 && !$('#chatDock').offsetWidth)
-    const room=$('.selected.tile').dataset.id
+    const probeRoom=$('.selected.tile').dataset.id
     // Exercise the same-origin account page without requesting a login dialog.
-    const probed=()=>interaction.some(x=>['probe','roomProbe'].includes(x.mode)&&x.status==='guest')
+    const probed=()=>interaction.some(x=>x.room===probeRoom && ['probe','roomProbe'].includes(x.mode)&&x.status==='guest')
     for(const mode of ['probe','roomProbe']) {
-      host.postMessage('portal|'+JSON.stringify({room,mode,x:0,y:0,w:1000,h:580,width:innerWidth,height:innerHeight,hide:true}))
-      for(let i=0;i<40&&!probed();i++) await wait(200)
-      if(probed()) break
+      host.postMessage('portal|'+JSON.stringify({room:probeRoom,mode,x:0,y:0,w:1000,h:580,width:innerWidth,height:innerHeight,hide:true}))
+      if(await until(probed,mode==='probe'?8000:18000)) break
     }
     assert('Huya account check reports guest',probed())
     host.postMessage('portal|close')
+    const room=$('.selected.tile').dataset.id
+    const guest=mode=>interaction.some(x=>x.room===room && x.status==='guest' && x.mode===mode)
+    // Cold dock must initialize without visiting the full room first.
+    host.postMessage('portal|'+JSON.stringify({room,mode:'dock',x:1540,y:880,w:329,h:54,width:innerWidth,height:innerHeight,hide:false}))
+    assert('cold dock reports without full interaction',await until(()=>guest('dock'),18000))
+    assert('guest prompt is not a usable composer',interaction.some(x=>x.room===room&&x.mode==='dock'&&x.status==='guest'&&!x.composer))
+    host.postMessage('portal|close')
+    const fullRoom=$('.selected.tile').dataset.id
     click('#official')
     assert('in-app Huya window',$('#huyaPane').offsetHeight>300)
-    await wait(11500)
-    assert('official guest detected',interaction.some(x=>x.room===room && x.status==='guest' && x.mode==='full'))
+    assert('official guest detected',await until(()=>interaction.some(x=>x.room===fullRoom && x.status==='guest' && x.mode==='full'),18000))
     await save(56)
-    host.postMessage('portal|'+JSON.stringify({room,mode:'dock',x:1540,y:880,w:329,h:100,width:innerWidth,height:innerHeight,hide:false}))
-    await wait(2600)
-    assert('first-party Huya composer in narrow dock',interaction.some(x=>x.room===room&&x.mode==='dock'&&x.composer))
     click('#closePortal')
     assert('back from room',$('#loginOverlay').hidden && !$('#bar').inert)
     assert('four slots',all('.tile,.empty').length===4)
@@ -161,6 +186,23 @@
     assert('mixed chat',$('#merged').classList.contains('active'))
     assert('one clear target in merged chat',$('#toRoom strong').textContent===$('.selected.tile .tileInfo strong').textContent)
     await save(42)
+    const theme=()=>document.documentElement.dataset.theme
+    const savedTheme=()=>JSON.parse(localStorage.getItem('nn-live-v1')).theme
+    const themeChanges=[]
+    window.addEventListener('themechange',()=>themeChanges.push(theme()))
+    const darkPanel=getComputedStyle($('#chat')).backgroundColor
+    const darkVideo=getComputedStyle($('.screen')).backgroundColor
+    const screens=all('.screen')
+    assert('default dark theme and sun button',theme()==='dark' && $('#theme').dataset.set==='Sun' && $('#theme svg').childElementCount>0)
+    click('#theme')
+    assert('light theme and moon button',theme()==='light' && savedTheme()==='light' && $('#theme').dataset.set==='Moon' && $('#theme svg').childElementCount>0)
+    assert('light chat and roster, dark video',getComputedStyle($('#chat')).backgroundColor!==darkPanel &&
+      getComputedStyle($('#chat')).backgroundColor===getComputedStyle($('#rail')).backgroundColor && getComputedStyle($('.screen')).backgroundColor===darkVideo)
+    await wait(180)
+    await save(59)
+    click('#theme')
+    assert('dark theme restored',theme()==='dark' && savedTheme()==='dark' && getComputedStyle($('#chat')).backgroundColor===darkPanel)
+    assert('theme changes notify host and keep players',themeChanges.join(',')==='light,dark' && screens.every(el=>el.isConnected))
     const ids=()=>all('.tile.audible').map(el=>el.dataset.id)
     const available=()=>all('.tile [data-action="sound"]:enabled').length
     click('#mix')

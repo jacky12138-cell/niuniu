@@ -7,7 +7,8 @@ const source=readFileSync(new URL('../src/native/official.js',import.meta.url),'
 function fixture() {
   let logins=0,pauses=0
   const ui=new Map()
-  const field={get value(){throw Error('Form fields are private')}}
+  const rect=(left,width)=>()=>({left,top:711,right:left+width,bottom:759,height:48,width})
+  const field={get value(){throw Error('Form fields are private')},getBoundingClientRect:rect(901,252),contains:()=>false}
   const clickable=fn=>{
     const state=new Set()
     return {click:fn,hasAttribute:k=>state.has(k),setAttribute:k=>state.add(k)}
@@ -15,22 +16,23 @@ function fixture() {
   const login='#J_duyaHeaderRight a[class*="LoginHd--"]'
   const profile='#J_duyaHeaderRight a[class*="UserHd--"]'
   ui.set(login,clickable(()=>logins++))
-  ui.set('#msg_send_bt',{click(){throw Error('Sending is only for the user')}})
+  ui.set('#msg_send_bt',{getBoundingClientRect:rect(1160,60),click(){throw Error('Sending is only for the user')}})
   ui.set('#player-btn.player-pause-btn[title="暂停观看"]',clickable(()=>pauses++))
   const win={}
   win.top=win
   const document={
     querySelector:q=>ui.get(q),
+    elementFromPoint:x=>x>1159?ui.get('#msg_send_bt'):ui.get('obstruction')||field,
     querySelectorAll:()=>[],
     createElement:()=>({remove(){ui.delete('#'+this.id)}}),
     head:{appendChild:el=>ui.set('#'+el.id,el)},
     get cookie(){throw Error('Cookie reads are not used')}
   }
   const location={origin:'https://www.huya.com',pathname:'/116864'}
-  const inspect=runInNewContext(source,{document,window:win,location,getComputedStyle:()=>({visibility:'visible'})})
+  const inspect=runInNewContext(source,{document,window:win,location,innerWidth:1220,innerHeight:760,getComputedStyle:()=>({visibility:'visible'})})
   return {
-    check:(mode='full')=>inspect('116864',mode),
-    enter(){ui.delete(login);ui.set(profile,{title:'示例昵称'});ui.set('#J_RoomChatSpeaker textarea',field)},
+    check:(mode='full',options)=>inspect('116864',mode,options),
+    enter(){ui.delete(login);ui.set(profile,{title:'示例昵称'});ui.set('#pub_msg_input',field)},
     location,ui,win,logins:()=>logins,pauses:()=>pauses
   }
 }
@@ -49,7 +51,7 @@ test('quick login waits for the visible official dialog without clicking login o
   h.enter()
   assert.equal(h.check('login').status,'signed')
   assert.equal(h.logins(),0)
-  assert.equal(h.pauses(),1) // initial full-room check only
+  assert.equal(h.pauses(),0) // do not stop bootstrapping before the speaker mounts
 })
 test('manual login and a background check leave the official header intact',()=>{
   const h=fixture()
@@ -77,6 +79,30 @@ test('signed-in mode uses the native speaker and leaves sending to the user',()=
   h.check('full')
   assert.equal(h.ui.has('#nn-official-dock'),false)
   assert.equal(h.logins(),0)
+})
+test('guest login tips and a zero-sized, hidden or disabled field never count as a ready composer',()=>{
+  const h=fixture()
+  const guest='#J_RoomChatSpeaker [class*="loginTips--"]'
+  h.ui.set(guest,{})
+  assert.equal(h.check('dock').composer,false)
+  h.ui.delete(guest)
+  h.enter()
+  const input=h.ui.get('#pub_msg_input')
+  const measure=input.getBoundingClientRect
+  input.getBoundingClientRect=()=>({width:0,height:0})
+  assert.equal(h.check('dock').composer,false)
+  input.getBoundingClientRect=measure
+  input.disabled=true
+  assert.equal(h.check('dock').composer,false)
+  input.disabled=false
+  h.ui.set('obstruction',{})
+  assert.equal(h.check('dock').composer,false)
+  h.ui.delete('obstruction')
+  assert.equal(h.check('dock',{width:150,height:50}).composer,false)
+  assert.equal(h.check('dock',{width:320,height:50,light:true}).composer,true)
+  assert.ok(h.ui.get('#nn-official-dock').textContent.includes('#147347'))
+  assert.equal(h.check('dock',{width:320,height:50,light:false}).composer,true)
+  assert.ok(h.ui.get('#nn-official-dock').textContent.includes('#a4f47c'))
 })
 test('untrusted URLs, nested pages and other rooms are ignored',()=>{
   const h=fixture()
@@ -111,7 +137,7 @@ function shellFixture(recheckLogin=false) {
   class Observer { observe(){} }
   $('#menu').hidden=true
   const HuyaAccount=runInNewContext(shell+'\nHuyaAccount',{
-    $,document:{body:$('body')},matchMedia:()=>({matches:false}),
+    $,document:{body:$('body'),documentElement:{dataset:{theme:'dark'}}},matchMedia:()=>({matches:false}),
     innerWidth:1280,innerHeight:720,ResizeObserver:Observer,MutationObserver:Observer,
     toast(){},closeMenu(){},send:m=>requests.push(m),
     setTimeout:(f,t)=>{timers.set(f,t);return f},clearTimeout:f=>timers.delete(f)
@@ -175,9 +201,10 @@ test('a slow account page falls back to the actual room, without an unsolicited 
 test('resync reloads player permissions once and a transient guest header does not expire the session',()=>{
   const {account,room,report,refresh,timers}=shellFixture(true)
   account.update(room,false,false)
-  report('probe','guest')
+  assert.equal(account.key,'dock|116864')
+  report('dock','guest')
   const expiry=account.expiry
-  report('probe','signed')
+  report('dock','signed',{composer:true})
   assert.equal(timers.has(expiry),false)
   account.resync()
   assert.equal(account.key,'probe|116864')
@@ -190,4 +217,24 @@ test('resync reloads player permissions once and a transient guest header does n
   assert.equal(account.key,'')
   assert.equal(account.signed,false)
   assert.deepEqual(refresh,['restart','resync','stop','restart'])
+})
+
+test('cold start uses the actual room and a late result cannot enable another streamer',()=>{
+  const {account,room,report,requests,timers,$}=shellFixture(true)
+  account.update(room,false,false)
+  report('dock','signed',{composer:false})
+  assert.equal(account.signed,true)
+  assert.equal(account.dockReady,false)
+  assert.ok(timers.has(account.waiting))
+  account.update({...room,id:'dank1ng'},false,false)
+  assert.equal(account.key,'dock|dank1ng')
+  report('dock','signed',{composer:true})
+  assert.equal(account.dockReady,false)
+  account.waiting()
+  assert.equal(requests.at(-2),'portal|close')
+  assert.equal(JSON.parse(requests.at(-1).split('|')[1]).room,'dank1ng')
+  account.receive({type:'portal',mode:'dock',room:'dank1ng',status:'signed',composer:true})
+  assert.equal(account.dockReady,true)
+  assert.equal($('#retryDock').hidden,true)
+  assert.equal(timers.size,0)
 })

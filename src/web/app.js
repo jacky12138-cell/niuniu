@@ -12,6 +12,13 @@ wireIcons()
 const saved=loadSettings()
 const s={layout:4,volume:42,muted:true,audioMode:'solo',roomVolumes:{},quality:'auto',ids:[],focus:'',merge:false,textSize:15,
   fold:false,times:false,keywords:'',hideLeft:false,hideRight:false,remember:true, ...saved}
+function applyTheme(theme) {
+  const light=theme==='light'
+  s.theme=light?'light':'dark'
+  document.documentElement.dataset.theme=s.theme
+  setIcon($('#theme'),light?'Moon':'Sun',light?'切换到深色模式':'切换到浅色模式')
+}
+applyTheme(s.theme)
 if(!s.roomVolumes || typeof s.roomVolumes!=='object' || Array.isArray(s.roomVolumes)) s.roomVolumes={}
 if(!layouts.some(([n])=>n===s.layout)) s.layout=4
 const byId=new Map(roster.map((p,index)=>[p.id,{...p,index,state:'WAIT',title:'',game:'',heat:0}]))
@@ -43,13 +50,14 @@ const account=new HuyaAccount(s,save,action=>{
     if(player.paused) continue
     if(action==='stop') player.stop()
     else {
-      if(action==='restart' && player.nativeToken && account.signed && player.data.account==='signed') continue
+      if(action==='restart' && player.nativeToken && account.signed && player.data.account!=='guest') continue
       player.update(player.room,delay,true)
       delay+=480
     }
   }
   syncAudio()
 },rooms()[0])
+window.addEventListener('themechange',()=>account.place())
 const availableAudio=()=>[...tiles].filter(([,t])=>live(t.player.room)&&!t.player.paused).map(([id])=>id)
 let outputOn
 function syncAudio(onlyRoom) {
@@ -584,7 +592,7 @@ function help() {
   menu($('#keys'),'<div class="menuHead">观看设置</div><label class="setting">记住上次观看的主播<input id="remember" type="checkbox" '+(s.remember?'checked':'')+'></label>'+
     '<div class="tip">点左侧主播加入同屏，满屏时替换主画面。拖动主播或画面底栏可交换位置。全部模式跟随开播状态。</div>'+
     '<div class="menuHead">快捷键</div>'+shortcuts.map(([name,k])=>'<div class="shortcut">'+name+'<kbd>'+k+'</kbd></div>').join('')+
-    '<div class="menuSub version">牛牛同屏 1.2.0 · 虎牙直播</div>',()=>{
+    '<div class="menuSub version">牛牛同屏 1.3.0 · 虎牙直播</div>',()=>{
     $('#remember').onchange=e=>{s.remember=e.target.checked;save()}
   },302)
 }
@@ -606,6 +614,11 @@ function initEvents() {
   $('#restoreLeft').onclick=()=>side('hideLeft',false)
   $('#restoreRight').onclick=()=>side('hideRight',false)
   $('#clean').onclick=()=>{clean=!clean;sides()}
+  $('#theme').onclick=()=>{
+    applyTheme(s.theme==='light'?'dark':'light')
+    storeSettings(started?s:{...saved,theme:s.theme})
+    window.dispatchEvent(new Event('themechange'))
+  }
   $('#keys').onclick=help
   $('#details').onclick=viewStats
   $('#back').onclick=()=>toggleZoom()

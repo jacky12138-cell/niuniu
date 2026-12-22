@@ -59,9 +59,10 @@ export class HuyaAccount {
   }
   place() {
     // Check the shared Huya profile even when no room is live or chat is folded.
-    const probe=!this.panel && this.checking
+    const probe=!this.panel && this.checking &&
+      (this.forceProbe||!this.current||this.hidden||!$('#chatDock').offsetWidth)
     const mode=this.panel||(probe?(this.checkRoom?'roomProbe':'probe'):'dock')
-    const r=this.panel?this.target:probe?(this.current||this.defaultRoom):this.current
+    const r=this.panel?this.target:probe?(this.checkRoom&&this.current||this.defaultRoom):this.current
     const box=$(this.panel?'#huyaPane':'#chatDock')
     if(this.clearing || !r || (!probe && (!box.offsetWidth || (!this.panel && this.hidden)))) {
       if(this.key) this.disconnect()
@@ -71,17 +72,20 @@ export class HuyaAccount {
     const key=mode+'|'+r.id
     if(this.key!==key) {
       this.key=key
+      this.dockReady=false
+      this.retried=false
       clearTimeout(this.waiting)
       clearTimeout(this.expiry)
       $('#retryDock').hidden=true
-      $('#chatDock span').textContent='正在连接虎牙…'
+      $('#chatDock span').textContent=probe?'正在核对账号…':'正在连接发言区…'
       this.loginVisible=false
       $('#huyaPane span').textContent=mode==='login'?'正在打开虎牙登录…':'正在打开虎牙官方页面…'
-      this.waiting=setTimeout(()=>this.problem('虎牙响应较慢，请重试或展开互动'),mode==='login'||mode==='probe'?8000:18000)
+      this.waiting=setTimeout(()=>this.problem(mode==='dock'?'发言区暂未连接':'虎牙响应较慢，请重试'),mode==='login'||mode==='probe'?8000:mode==='dock'?10500:18000)
     }
     const payload=JSON.stringify({mode,room:r.id,
       x:Math.round(b.left),y:Math.round(b.top),w:Math.round(b.width),h:Math.round(b.height),
-      width:innerWidth,height:innerHeight,hide:probe||(!this.panel&&!$('#menu').hidden)})
+      width:innerWidth,height:innerHeight,light:document.documentElement?.dataset.theme==='light',
+      hide:probe||(!this.panel&&!$('#menu').hidden)})
     if(this.placement===payload) return
     this.placement=payload
     send('portal|'+payload)
@@ -102,12 +106,19 @@ export class HuyaAccount {
     closeMenu()
     this.disconnect()
     this.checkRoom=false
+    this.forceProbe=true
     this.checking=true
     this.paint()
     toast('正在同步虎牙账号…')
   }
   problem(text) {
     clearTimeout(this.waiting)
+    if(this.key.startsWith('dock|') && !this.retried && !this.dockReady) {
+      this.retry()
+      this.retried=true
+      $('#chatDock span').textContent='正在重新连接…'
+      return
+    }
     if(this.panel==='login' && !this.loginVisible) return this.open('loginPage',this.target)
     if(!this.panel && this.checking) {
       if(!this.checkRoom) {
@@ -116,6 +127,7 @@ export class HuyaAccount {
         return
       }
       this.checking=false
+      this.forceProbe=false
       this.paint()
       if(!this.signed) this.refreshPlayers('restart')
       toast('未能核对虎牙登录，可从账号菜单重新同步',4000)
@@ -197,6 +209,7 @@ export class HuyaAccount {
       const checking=this.checking
       this.signed=this.s.recheckLogin=true
       this.checking=false
+      this.forceProbe=false
       this.nickname=v.nick||this.nickname
       if(!wasSigned) this.save()
       if(!wasSigned || checking) this.refreshPlayers(wasSigned?'resync':'restart')
@@ -205,7 +218,18 @@ export class HuyaAccount {
         toast('已登录虎牙，正在更新画质选项')
         return
       }
-      if(v.composer || this.panel || checking) clearTimeout(this.waiting)
+      if(v.composer || v.limited || this.panel || v.mode!=='dock') clearTimeout(this.waiting)
+      if(v.mode==='dock') {
+        if(v.composer || v.limited) {
+          this.dockReady=true
+          $('#retryDock').hidden=true
+          $('#chatDock span').textContent=''
+        } else if(this.dockReady) {
+          this.dockReady=false
+          $('#chatDock span').textContent='正在连接发言区…'
+          this.waiting=setTimeout(()=>this.problem('发言区暂未连接'),10500)
+        }
+      }
       this.paint()
       if(wasSigned && checking) toast('已同步虎牙账号，正在更新画质选项')
       if(!this.panel && v.challenge) this.open('full')

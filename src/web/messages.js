@@ -169,7 +169,7 @@ export class Messages {
   line(m) {
     const src=this.settings.merge?'<button title="切换至 '+esc(m.r.name)+'" style="--tint:'+sourceColor(m.r)+'" data-room="'+m.r.id+'">'+esc(shortName(m.r))+'</button>':''
     const time=this.settings.times?'<time>'+new Date(m.t).toTimeString().slice(0,5)+'</time>':''
-    return '<div class="line">'+time+src+'<span style="color:'+nameColor(m.user)+'">'+esc(m.user)+'</span><em>：</em>'+esc(m.text)+'</div>'
+    return '<div class="line">'+time+src+'<span style="--tint:'+nameColor(m.user)+'">'+esc(m.user)+'</span><em>：</em>'+esc(m.text)+'</div>'
   }
   blank() {
     let text='等待新弹幕'
