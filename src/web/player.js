@@ -1,5 +1,19 @@
 // One official player per visible room. The iframe survives focus, size and order changes.
 const origin='https://www.huya.com'
+function validTier(value) {
+  return typeof value==='string' && value.length>0 && value.length<=24 && !/[<>\x00-\x1f]/.test(value)
+}
+function roomTiers(list) {
+  if(!Array.isArray(list)) return []
+  const items=new Map()
+  for(const row of list.slice(0,16)) {
+    if(!validTier(row?.label) || items.has(row.label)) continue
+    const locked=row.locked!==false
+    const hint=['需登录','需扫码','需虎牙权益'].includes(row.reason)?row.reason:'暂不可用'
+    items.set(row.label,{label:row.label,locked,reason:locked?hint:''})
+  }
+  return Array.from(items.values())
+}
 export class LivePlayer {
   constructor(screen,room,hooks) {
     this.screen=screen
@@ -11,6 +25,7 @@ export class LivePlayer {
     this.failures=0
     this.fps=0
     this.manual='default'
+    this.qualityOptions=[]
     this.paused=false
     this.data={}
     this.onMessage=e=>{
@@ -22,6 +37,7 @@ export class LivePlayer {
   get rate() {
     const {quality,count,large}=this.hooks.config()
     const mode=this.manual==='default'?quality:this.manual
+    if(typeof mode==='string' && mode.startsWith('huya:')) return mode.slice(5)
     if(mode==='auto') return Date.now()<this.slowUntil?'流畅':large||count<=2?'超清':'流畅'
     return mode==='high'?'超清':'流畅'
   }
@@ -37,7 +53,7 @@ export class LivePlayer {
   }
   configure() {
     this.frame?.contentWindow?.postMessage({kind:'nn-set',id:this.room.id,on:this.audible,volume:this.volume,
-      quality:this.rate,backup:this.hooks.backup(this.room.id)},origin)
+      quality:this.rate,exact:this.manual.startsWith('huya:'),backup:this.hooks.backup(this.room.id)},origin)
   }
   update(room,delay=0,force=false) {
     if(this.dead) return
@@ -97,7 +113,13 @@ export class LivePlayer {
     const now=Date.now(),prev=this.data
     this.data=d
     const old=this.currentRate?.label
-    this.currentRate={label:d.stage==='live'?(d.quality||this.rate):this.rate}
+    this.qualityOptions=d.stage==='live'?roomTiers(d.qualityOptions):[]
+    if(validTier(d.qualityError) && this.manual==='huya:'+d.qualityError) {
+      this.manual='default'
+      this.configure()
+      this.hooks.qualityNotice?.('虎牙未切换到该档位，已恢复跟随全局画质')
+    }
+    this.currentRate={label:d.stage==='live' && validTier(d.quality)?d.quality:this.rate}
     const diff=d.frames-(prev.frames||0)
     const elapsed=d.time-(prev.time||0)
     if(elapsed>.5 && diff>0) {
@@ -129,6 +151,7 @@ export class LivePlayer {
     this.timer=null
     this.frame?.remove()
     this.frame=null
+    this.qualityOptions=[]
     this.data={}
     this.fps=0
   }

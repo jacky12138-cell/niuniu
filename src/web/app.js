@@ -4,6 +4,7 @@ import { layouts,live,fit,place,geometry } from './layout.js'
 import { LivePlayer } from './player.js'
 import { audioPlan,roomLevel } from './audio.js'
 import { Messages } from './messages.js'
+import { HuyaAccount } from './account.js'
 import { $,all,esc,send,icon,button,eq,heat,avatar,shortName,setIcon,wireIcons,toast,menu,closeMenu,loadSettings,storeSettings } from './ui.js'
 
 wireIcons()
@@ -33,6 +34,19 @@ const onStage=()=>s.ids.map(id=>byId.get(id)).filter(Boolean)
 const visibleCount=()=>s.layout===11?Math.max(1,s.ids.length):s.layout
 const hiddenLeft=()=>s.hideLeft||clean||full
 const hiddenRight=()=>s.hideRight||clean||full
+const account=new HuyaAccount(s,save,action=>{
+  let delay=0
+  for(const {player} of tiles.values()) {
+    if(player.paused) continue
+    if(action==='stop') player.stop()
+    else {
+      player.manual='default'
+      player.update(player.room,delay,true)
+      delay+=480
+    }
+  }
+  syncAudio()
+},rooms()[0])
 const availableAudio=()=>[...tiles].filter(([,t])=>live(t.player.room)&&!t.player.paused).map(([id])=>id)
 let outputOn
 function syncAudio(onlyRoom) {
@@ -138,6 +152,7 @@ function loudness(value) {
 }
 function updateChat() {
   if(started) messages.update(onStage(),active(),hiddenRight())
+  account.update(started?active():null,hiddenRight(),tiles.get(s.focus)?.player.paused)
 }
 function header() {
   const playing=[...tiles.values()].filter(t=>t.player.state==='playing').length
@@ -272,12 +287,26 @@ function position() {
   }
 }
 function chooseQuality(anchor,player) {
-  const items=player?[['default','跟随全局',''],...qualities]:qualities
+  const tiers=player?.qualityOptions||[]
+  const items=player?[['default','跟随全局',''],...qualities.filter(([k])=>k==='auto'||!tiers.length)]:qualities
   const selected=player?player.manual:s.quality
-  const rows=items.map(([key,title,desc])=>'<button class="choice '+(selected===key?'active':'')+
+  let rows=items.map(([key,title,desc])=>'<button class="choice '+(selected===key?'active':'')+
     '" data-mode="'+key+'"><span>'+title+(desc?'<small>'+desc+'</small>':'')+'</span>'+(selected===key?icon('Check',16):'')+'</button>').join('')
+  if(tiers.length) {
+    rows+='<div class="tierTitle">虎牙可选画质</div>'+tiers.map(t=>{
+      const key='huya:'+t.label, current=player.currentRate?.label===t.label
+      return '<button class="choice '+(key===selected?'active':'')+'" data-mode="'+esc(key)+'" '+(t.locked?'disabled':'')+'><span>'+
+        esc(t.label==='自动'?'虎牙自动':t.label)+'</span><small class="tierState">'+
+        (t.locked?esc(t.reason):current?'播放中':'')+'</small></button>'
+    }).join('')
+    if(tiers.some(t=>t.locked) || account.signed)
+      rows+='<button class="choice accountQuality" id="checkQuality">'+icon(account.signed?'Expand':'LogIn',16)+
+        (account.signed?'在虎牙原页选画质':'登录虎牙查看权限')+'</button>'
+  }
   menu(anchor,'<div class="menuHead">'+(player?'当前画质':'全局画质')+'</div>'+rows,el=>{
-    el.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    const prompt=el.querySelector('#checkQuality')
+    if(prompt) prompt.onclick=()=>account.open(account.signed?'watch':'login',player.room)
+    el.querySelectorAll('button[data-mode]').forEach(b=>b.onclick=()=>{
       const mode=b.dataset.mode
       closeMenu()
       if(player) {
@@ -289,7 +318,7 @@ function chooseQuality(anchor,player) {
         render()
       }
     })
-  },215)
+  },tiers.length?232:215)
 }
 function tileStatus(p) {
   const t=tiles.get(p.room.id)
@@ -300,7 +329,7 @@ function tileStatus(p) {
     t.canListen=canListen
     if(!audioQueued) {
       audioQueued=true
-      queueMicrotask(()=>{audioQueued=false;syncAudio();renderList()})
+      queueMicrotask(()=>{audioQueued=false;syncAudio();renderList();updateChat()})
     }
   }
   t.el.dataset.state=state
@@ -352,7 +381,7 @@ function createTile(r) {
         render()
       }
       return current
-    },changed:tileStatus,
+    },changed:tileStatus,qualityNotice:message=>toast(r.name+' · '+message,3400),
     backup:id=>messages.needsBackup(id),fallback:(room,items)=>messages.fallback(room,items),
     config:()=>({quality:s.quality,count:visibleCount(),large:zoom?s.focus===r.id:s.layout===6&&s.ids[0]===r.id})
   })
@@ -423,7 +452,7 @@ function render() {
     topic.title=r.title
     const cover=t.el.querySelector('.cover')
     if(r.cover && (!cover.src || t.player.room.liveId!==r.liveId)) {cover.hidden=false;cover.src=r.cover}
-    t.player.update(r,fresh?newCount++*680:0)
+    if(!account.clearing) t.player.update(r,fresh?newCount++*680:0)
   }
   position();syncAudio();renderList();header();updateChat();save()
 }
@@ -502,7 +531,7 @@ function help() {
   menu($('#keys'),'<div class="menuHead">观看设置</div><label class="setting">记住上次观看的主播<input id="remember" type="checkbox" '+(s.remember?'checked':'')+'></label>'+
     '<div class="tip">点左侧主播加入同屏，满屏时替换主画面。拖动主播或画面底栏可交换位置。全部模式跟随开播状态。</div>'+
     '<div class="menuHead">快捷键</div>'+shortcuts.map(([name,k])=>'<div class="shortcut">'+name+'<kbd>'+k+'</kbd></div>').join('')+
-    '<div class="menuSub version">牛牛同屏 1.0 · 虎牙直播</div>',()=>{
+    '<div class="menuSub version">牛牛同屏 1.1.0 · 虎牙直播</div>',()=>{
     $('#remember').onchange=e=>{s.remember=e.target.checked;save()}
   },302)
 }
@@ -575,6 +604,10 @@ function initEvents() {
   window.addEventListener('keydown',e=>{
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing) return
     const key=e.key.toLowerCase()
+    if(account.panel || account.clearing) {
+      if(key==='escape' && account.panel) account.close()
+      return
+    }
     if(key==='escape'&&!$('#menu').hidden) {closeMenu();return}
     if(['TEXTAREA','INPUT'].includes(e.target.tagName) && e.target.type!=='range') return
     if(e.target.classList?.contains('roomVolume') && key.startsWith('arrow')) return
@@ -592,6 +625,7 @@ function initEvents() {
   new ResizeObserver(position).observe(grid)
   chrome.webview.addEventListener('message',e=>{
     const v=e.data
+    if(v.type==='portal'||v.type==='signedOut') return account.receive(v)
     if(v.type==='data') return info.answer(v)
     if(v.type==='error') return toast(v.message)
     if(v.type==='window') {

@@ -27,6 +27,7 @@
       <input id="volume" type="range" min="0" max="100" step="1" aria-label="总音量">
     </div>
     <div class="drag"></div>
+    <button id="account" class="withtext" title="登录虎牙"><i data-icon="CircleUserRound"></i><span>登录虎牙</span></button>
     <div class="group utilities">
       <button id="keys" title="设置与快捷键" data-icon="Settings"></button>
       <button id="clean" title="隐藏两侧栏 (T)" data-icon="Scan"></button>
@@ -86,10 +87,28 @@
         <button id="hold" title="暂停滚动" data-icon="Pause"></button>
         <button id="clear" data-icon="Trash2" title="清空弹幕"></button>
         <div class="grow"></div>
-        <button id="official" class="withtext" title="在浏览器打开当前主播的虎牙直播间">去虎牙互动<i data-icon="ExternalLink"></i></button>
+        <button id="official" class="withtext" title="在应用内展开虎牙官方直播间"><i data-icon="Expand"></i>展开互动</button>
+      </div>
+      <div id="composer">
+        <div id="toRoom"><i data-icon="SendHorizontal"></i><span>发给</span><strong></strong></div>
+        <button id="startChat" class="withtext"><span>登录虎牙发弹幕</span><i data-icon="ChevronRight"></i></button>
+        <div id="chatDock" hidden><span>正在连接虎牙…</span><button class="withtext" id="retryDock" hidden>重新连接</button></div>
       </div>
     </aside>
   </main>
+  <div id="loginOverlay" role="dialog" aria-modal="true" aria-labelledby="officialHeading" hidden>
+    <section>
+      <div class="officialHead">
+        <i data-icon="ShieldCheck"></i><strong id="officialHeading">登录虎牙</strong>
+        <span class="origin">https://www.huya.com</span>
+        <span class="grow"></span>
+        <button id="refreshPortal" title="重新加载虎牙页面" data-icon="RefreshCw"></button>
+        <button id="closePortal" class="withtext">返回同屏<i data-icon="X"></i></button>
+      </div>
+      <div id="huyaPane"><span>正在打开虎牙官方页面…</span></div>
+      <div id="portalHelp">请在虎牙官方页面完成登录。如果没有弹出登录框，请点击网页右上角的「登录」。</div>
+    </section>
+  </div>
   <div id="menu" class="scroll" hidden></div>
   <div id="toast" role="status"></div>
   <div id="handles"></div>

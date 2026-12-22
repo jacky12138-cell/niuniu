@@ -3,6 +3,13 @@
   const wait=ms=>new Promise(r=>setTimeout(r,ms))
   const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)]
   const errors=[], reports={}, checks=[]
+  const interaction=[]
+  host.addEventListener('message',e=>{
+    if(e.data.type==='portal') {
+      const {mode,status,room,composer}=e.data
+      interaction.push({mode,status,room,composer})
+    }
+  })
   const assert=(label,value)=>{checks.push({label,ok:!!value});if(!value) errors.push(label)}
   addEventListener('error',e=>errors.push(e.message+' '+e.lineno))
   addEventListener('unhandledrejection',e=>errors.push(String(e.reason)))
@@ -13,9 +20,9 @@
   const save=async n=>{
     const players=all('.tile').map(t=>{
       const id=t.dataset.id, v=reports[id]||{}
-      return {id,state:t.dataset.state,level:t.querySelector('.roomVolume')?.valueAsNumber,muted:v.muted,volume:v.volume,gain:v.faders,width:v.width,height:v.height,sec:+(v.time||0).toFixed(2),frames:v.frames,drop:v.drops,buffer:+(v.buffer||0).toFixed(1),audio:v.audio,quality:v.quality,selected:v.selected}
+      return {id,state:t.dataset.state,level:t.querySelector('.roomVolume')?.valueAsNumber,muted:v.muted,volume:v.volume,gain:v.faders,width:v.width,height:v.height,sec:+(v.time||0).toFixed(2),frames:v.frames,drop:v.drops,buffer:+(v.buffer||0).toFixed(1),quality:v.quality,options:v.qualityOptions,selected:v.selected}
     })
-    const stats={after:Date.now()-start,errors,checks,hidden:document.hidden,players,mode:$('#listening [aria-pressed=true]')?.id,audible:all('.tile.audible').length,
+    const stats={after:Date.now()-start,errors,checks,interaction,hidden:document.hidden,players,mode:$('#listening [aria-pressed=true]')?.id,audible:all('.tile.audible').length,
       live:all('.person:not(.away)').length,chat:all('.line').length,chatReady:$('#chatState').title,scroll:$('#hold').title,
       heading:$('#stageTitle').textContent,main:$('.selected.tile')?.dataset.id,layout:$('#layouts .active')?.value,win:[innerWidth,innerHeight],
       barOverflow:$('#bar').scrollWidth-innerWidth,rooms:all('.person').length,staged:all('.included').length,download:$('#speed').textContent}
@@ -29,7 +36,7 @@
     assert('calf icon loaded',$('.brand img').naturalWidth===128 && $('.brand img').src.endsWith('mark.png'))
     assert('default single', $('#solo').getAttribute('aria-pressed')==='true')
     const overflow=[]
-    for(const width of [880,961,1131,1280,1321,1381,1471,1600,1700,1920]) {
+    for(const width of [880,961,1131,1280,1321,1381,1471,1600,1700,1800,1861,1920]) {
       host.postMessage('resize|'+width+'|'+(width>=1600?1032:760))
       await wait(200)
       if($('#bar').scrollWidth>innerWidth) overflow.push([innerWidth,$('#bar').scrollWidth])
@@ -38,6 +45,18 @@
     await wait(12800)
     await save(40)
     assert('11 rooms',all('.person').length===11)
+    assert('guest login entry',$('#account').offsetWidth>0 && $('#startChat').offsetWidth>0 && !$('#chatDock').offsetWidth)
+    const room=$('.selected.tile').dataset.id
+    click('#official')
+    assert('in-app Huya window',$('#huyaPane').offsetHeight>300)
+    await wait(11500)
+    assert('official guest detected',interaction.some(x=>x.room===room && x.status==='guest' && x.mode==='full'))
+    await save(56)
+    host.postMessage('portal|'+JSON.stringify({room,mode:'dock',x:1540,y:880,w:329,h:100,width:innerWidth,height:innerHeight,hide:false}))
+    await wait(2600)
+    assert('first-party Huya composer in narrow dock',interaction.some(x=>x.room===room&&x.mode==='dock'&&x.composer))
+    click('#closePortal')
+    assert('back from room',$('#loginOverlay').hidden && !$('#bar').inert)
     assert('four slots',all('.tile,.empty').length===4)
     const query=$('#query')
     query.value='dank'
@@ -70,6 +89,7 @@
     assert('one selected',$('.selected.tile')?.dataset.slot==='1' && all('.audible.tile').length===1)
     assert('room faders only in mix',!$('.roomFader').offsetWidth)
     assert('mixed chat',$('#merged').classList.contains('active'))
+    assert('one clear target in merged chat',$('#toRoom strong').textContent===$('.selected.tile .tileInfo strong').textContent)
     await save(42)
     const ids=()=>all('.tile.audible').map(el=>el.dataset.id)
     const available=()=>all('.tile [data-action="sound"]:enabled').length
@@ -138,6 +158,14 @@
     await save(43)
     await wait(17500)
     await save(44)
+    const qualityTile=all('.tile').find(t=>reports[t.dataset.id]?.qualityOptions?.length)
+    assert('live quality options',!!qualityTile)
+    if(qualityTile) {
+      qualityTile.querySelector('.rate').click()
+      assert('room menu lists official options',all('#menu [data-mode^="huya:"]').length>0)
+      await save(57)
+      dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+    }
     assert('mix preserved on layout change',ids().length===available())
     const liveOutputs=all('.tile[data-state="playing"]').map(el=>reports[el.dataset.id])
     assert('mixed player volumes',liveOutputs.length>1 && liveOutputs.every(v=>v && !v.muted && v.volume>0))

@@ -25,6 +25,7 @@ if(urls.length!==11||new Set(urls).size!==11||roster.length!==urls.length||
   throw Error('名单不一致')
 const lucide=createRequire(import.meta.url)('lucide')
 const names=('PanelLeftClose PanelLeftOpen PanelRightClose PanelRightOpen Grid2X2 Square Grid3X3 Grid3X2 Columns2 LayoutGrid LayoutDashboard ChevronDown ChevronUp ChevronRight ChevronsDown Volume2 VolumeX Volume1 Play Pause RotateCw RefreshCw Maximize Minimize Expand Shrink Scan Pin PinOff Minus Copy X Search Plus Check CircleCheck Filter ListFilter MessageSquareText MessagesSquare Trash2 Settings2 SlidersHorizontal Signal Radio ExternalLink Flame MonitorPlay Zap Activity Gauge WifiOff RadioTower MoreHorizontal GripVertical Keyboard Settings Eye EyeOff MessageCircle MoreVertical PictureInPicture2 AlignJustify Info LoaderCircle CircleAlert ArrowDown CornerDownLeft Type CircleHelp TvMinimalPlay AudioLines ArrowLeft LogOut CornerUpRight Globe Monitor Speaker Rows2 CircleDot HardDriveDownload').split(' ')
+names.push('CircleUserRound','SendHorizontal','ShieldCheck','LogIn','ArrowLeftRight')
 const icons=Object.fromEntries(names.map(key=>[key,lucide[key].map(([tag,attrs])=>'<'+tag+' '+Object.entries(attrs).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')]))
 fs.writeFileSync('dev/build/resources.js','export const roster='+JSON.stringify(roster)+';\nexport const icons='+JSON.stringify(icons)+';')
 const sizes=[16,24,32,48,64,128,256]
@@ -64,6 +65,7 @@ for(const n of ['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinFor
 embed('dev/webview2/runtimes/win-x64/native/WebView2Loader.dll','WebView2Loader.dll')
 embed('src/rooms.txt','rooms.txt')
 embed('src/native/embed.js','embed.js')
+embed('src/native/official.js','official.js')
 embed('dev/build/resources.js','web/resources.js')
 embed('dev/build/mark.png','web/mark.png')
 embed(out+'/第三方许可.txt','web/licenses.txt')

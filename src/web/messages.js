@@ -1,4 +1,4 @@
-import { $,esc,send,icon,avatar,shortName,menu,closeMenu,setIcon,toast } from './ui.js'
+import { $,esc,icon,avatar,shortName,menu,closeMenu,setIcon,toast } from './ui.js'
 import { GuestChat } from './chat.js'
 
 const tint=['#b8a4fa','#84c9ff','#f5ac91','#82dac4','#ed9fbd','#98b2fd','#dcc07c','#85d7e6','#d8a4ee','#e8c787','#a1dc99']
@@ -30,7 +30,6 @@ export class Messages {
       this.history=[];this.batch=[];this.dedup.clear()
       this.hold(false);toast('已清空弹幕')
     }
-    $('#official').onclick=()=>{ if(this.main) send('open|'+this.main.id) }
     $('#filter').onclick=()=>this.openFilter()
     feed.onwheel=e=>{if(e.deltaY<0 && feed.scrollHeight>feed.clientHeight) this.hold(true)}
     feed.onscroll=()=>{
@@ -148,7 +147,7 @@ export class Messages {
     el.innerHTML=merge?'<div class="stack">'+this.channels.slice(0,5).map(avatar).join('')+'</div><span>'+this.channels.length+' 个直播间</span>':
       r?avatar(r)+'<strong>'+esc(r.name)+'</strong><span class="subtle">跟随主画面</span>':'请选择主播'
     $('#official').disabled=!r
-    $('#official').title=r?'在浏览器打开 '+r.name+' 的虎牙直播间':'请选择主播'
+    $('#official').title=r?'在应用内展开 '+r.name+' 的虎牙互动页':'请选择主播'
   }
   visible(m) {
     return (this.settings.merge||m.r.id===this.main?.id)&&!this.blacklist.some(w=>m.lower.includes(w))

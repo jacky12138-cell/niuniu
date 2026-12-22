@@ -15,7 +15,7 @@ using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Web.WebView2.Core;
 
-internal sealed class LiveWindow : Form {
+internal sealed partial class LiveWindow : Form {
     const string Host="https://niuniu.local/";
     const string Page=Host+"index.html";
     const string Huya="https://www.huya.com/";
@@ -71,6 +71,8 @@ internal sealed class LiveWindow : Form {
         SizeChanged+=delegate { WindowInfo(); };
         FormClosed+=delegate {
             ending.Cancel();
+            CloseAccountView();
+            accountTick.Dispose();
             http.Dispose();
             web.Dispose();
         };
@@ -128,6 +130,8 @@ internal sealed class LiveWindow : Form {
             var env=await CoreWebView2Environment.CreateAsync(null,profile,opt);
             if(ending.IsCancellationRequested) return;
             await web.EnsureCoreWebView2Async(env);
+            browserEnvironment=env;
+            accountTick.Tick+=CheckAccount;
             var c=web.CoreWebView2;
             c.IsMuted=true;
             c.Settings.AreDevToolsEnabled=false;
@@ -190,9 +194,13 @@ internal sealed class LiveWindow : Form {
         int n;
         switch(a[0]) {
 #if !CHECK
-            case "sound": web.CoreWebView2.IsMuted=a.Length!=2||a[1]!="on"; break;
+            case "sound": mainSound=a.Length==2 && a[1]=="on"; RouteSound(); break;
 #endif
             case "ready": WindowInfo(); break;
+            case "portal":
+                if(a.Length==2) await PositionAccount(a[1]);
+                break;
+            case "signout": await ClearAccount(); break;
             case "close": Close(); break;
             case "min": WindowState=FormWindowState.Minimized; break;
             case "max":

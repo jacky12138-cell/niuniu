@@ -5,7 +5,7 @@ const id=location.pathname.slice(1)
 if(!allow.includes(id)) return
 const shell='https://niuniu.local'
 const post=payload=>parent.postMessage({kind:'nn-video',id,...payload},shell)
-const config={on:false,volume:.4,quality:'流畅'}
+const config={on:false,volume:.4,quality:'流畅',exact:false}
 const $=sel=>document.querySelector(sel)
 const $$=sel=>Array.from(document.querySelectorAll(sel))
 // If the standalone guest connection drops, relay newly displayed text from
@@ -98,20 +98,57 @@ function audio(v) {
   if(config.on && Math.abs(v.volume-config.volume)>.001) v.volume=config.volume
 }
 for(const type of ['play','playing','volumechange','loadedmetadata']) document.addEventListener(type,e=>audio(e.target),true)
-let lastChoice='',lastTry=0,tries=0
-function quality(label,v) {
-  if(v.paused || v.readyState<2 || v.currentTime<2 || !v.videoWidth) return
-  if((v.videoWidth<=820 && config.quality==='流畅')||(v.videoWidth>=1180 && config.quality==='超清')) return
-  if(!$('#player-video video') || config.quality===label || tries>=2 || Date.now()-lastTry<4500) return
-  const options=$$('.player-videotype-list li')
-  const available=options.filter(el=>!el.querySelector('.bitrate-right-btn') && !/登录|开通|付费|专享|VIP/.test(el.textContent))
-  const target=available.find(el=>el.textContent.trim()===config.quality)
-  if(target) {
-    lastChoice=config.quality
-    lastTry=Date.now()
-    tries++
-    target.click()
+// The official menu is rebuilt when Huya learns the viewer's permissions.
+// Keep only the visible tier and a short access hint, never the player's data.
+function tierName(text) {
+  const name=text?.trim()
+  if(!name || name.length>24 || /[<>\x00-\x1f]/.test(name)) return ''
+  return /^自动[（(]/.test(name)?'自动':name
+}
+function qualityMenu() {
+  const menu=new Map()
+  for(const el of $$('.player-videotype-list li')) {
+    const badge=el.querySelector('.bitrate-right-btn')
+    const label=tierName(el.querySelector('span')?.textContent || (!badge && el.textContent) || '')
+    if(!label || menu.size>=16) continue
+    const hint=badge?.textContent||''
+    let reason=''
+    if(el.matches('[aria-disabled="true"],[disabled],.disabled')) reason='暂不可用'
+    else if(/登录/.test(hint+label)) reason='需登录'
+    else if(/扫码/.test(hint)) reason='需扫码'
+    else if(badge || /开通|付费|专享|VIP/i.test(label)) {
+      // Some unlocked membership tiers still carry a decorative badge.
+      let enabled=false
+      try {enabled=Number(window.jQuery?.(el)?.data('data')?.iEnable)===1} catch {}
+      if(!enabled) reason='需虎牙权益'
+    }
+    if(!menu.has(label) || menu.get(label).locked && !reason)
+      menu.set(label,{el,label,reason,locked:!!reason})
   }
+  return menu
+}
+let lastChoice='',lastTry=0,tries=0,missingSince=0
+function quality(label,v,menu) {
+  if(v.paused || v.readyState<2 || v.currentTime<2 || !v.videoWidth) return
+  if(tierName(label)===config.quality) return
+  if(!config.exact && ((v.videoWidth<=820 && config.quality==='流畅')||(v.videoWidth>=1180 && config.quality==='超清'))) return
+  const target=menu.get(config.quality)
+  const now=Date.now()
+  if(!target || target.locked) {
+    if(!missingSince) missingSince=now
+    if(config.exact && now-missingSince>4000) return config.quality
+    return
+  }
+  missingSince=0
+  if(now-lastTry<4500) return
+  // A manual request gets one real menu click. Do not repeatedly reopen
+  // a Huya permission dialog, or keep forcing a tier when access expires.
+  if(config.exact && tries) return config.quality
+  if(tries>=2) return
+  lastChoice=config.quality
+  lastTry=now
+  tries++
+  target.el.click()
 }
 addEventListener('message',e=>{
   if(e.origin!==shell||e.source!==parent||e.data?.kind!=='nn-set'||e.data.id!==id) return
@@ -120,9 +157,12 @@ addEventListener('message',e=>{
   fallbackChat()
   config.on=on===true
   if(Number.isFinite(volume)) config.volume=Math.max(0,Math.min(1,volume))
-  if(['流畅','超清'].includes(quality)&&config.quality!==quality) {
+  const exact=e.data.exact===true
+  if(typeof quality==='string' && quality && tierName(quality)===quality &&
+      (exact || ['流畅','超清'].includes(quality)) && (config.quality!==quality || config.exact!==exact)) {
     config.quality=quality
-    tries=0;lastTry=0
+    config.exact=exact
+    tries=0;lastTry=0;missingSince=0
   }
   mix()
   $$('video,audio').forEach(audio)
@@ -135,13 +175,15 @@ function sample() {
   if(!v) return
   audio(v)
   const ready=Boolean(v.closest('#player-video'))
-  const label=$('.player-videotype-cur')?.textContent?.trim()?.slice(0,14)||''
-  if(ready) quality(label,v)
+  const label=tierName($('.player-videotype-cur')?.textContent)
+  const menu=ready?qualityMenu():new Map()
+  const qualityOptions=Array.from(menu.values(),({label,locked,reason})=>({label,locked,reason}))
+  const qualityError=ready?quality(label,v,menu):undefined
   const q=v.getVideoPlaybackQuality()
   post({stage:ready?'live':'intro',width:v.videoWidth,height:v.videoHeight,time:v.currentTime,
     faders:[...faders].map(ref=>ref.deref()).filter(n=>n?.context.state==='running').map(n=>n.gain.value),
     frames:q.totalVideoFrames,drops:q.droppedVideoFrames,buffer:v.buffered.length?Math.max(0,v.buffered.end(v.buffered.length-1)-v.currentTime):0,
-    paused:v.paused,muted:v.muted,volume:v.volume,quality:label,selected:lastChoice})
+    paused:v.paused,muted:v.muted,volume:v.volume,quality:label,qualityOptions,qualityError,selected:lastChoice})
 }
 document.addEventListener('DOMContentLoaded',style,{once:true})
 document.addEventListener('playing',sample,true)

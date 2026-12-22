@@ -399,3 +399,43 @@ body.full:not(.moving) #grid .screen{cursor:none}
   #chatSource{min-height:45px}
   .dense:not(.zoom) .tile:not(.large){--foot:33px}
 }
+/* Huya account and the native first-party interaction view. */
+#account.withtext{color:var(--accent);border:1px solid #a4f47c46;background:#a4f47c0e;border-radius:17px;padding:0 13px;gap:7px;font-size:13px;height:32px;margin:0 7px}
+#account span,#toRoom strong,#officialHeading{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#account span{max-width:102px}
+#account.withtext:hover,#account.withtext.opened{background:#a4f47c20;color:var(--accent)}
+#account.signed{color:var(--soft);border-color:#ffffff16;background:#ffffff08}
+#account.signed .ico{color:var(--accent)}
+#stageHead #account{height:29px;font-size:12px;margin:0 1px;padding:0 10px}
+#stageHead #account svg{width:15px;height:15px}
+#stageHead #account span{max-width:86px}
+#chatFoot{height:40px;border-top-color:#ffffff0e}
+#chatFoot #official{font-size:12px;gap:5px;color:#aeb3c0}
+#chatFoot #official:hover{color:#fff}
+#composer{padding:0 13px 14px;flex-shrink:0}
+#toRoom{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub);height:29px}
+#toRoom .ico{width:14px;height:14px;color:var(--accent)}
+#toRoom span{flex-shrink:0}
+#toRoom strong{font-weight:500;color:var(--soft)}
+#startChat{width:100%;background:#a4f47c12;border:1px solid #a4f47c36;height:39px;color:var(--accent);border-radius:8px;font-size:13px;font-weight:550}
+#startChat:hover{background:#a4f47c21}
+#startChat .ico{width:15px;height:15px}
+#chatDock{height:100px;margin:0 -10px -9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:var(--sub);font-size:12px}
+#retryDock{background:var(--tint);color:var(--accent)}
+#loginOverlay{position:fixed;inset:var(--bar) 0 0;background:#050609cf;z-index:35;display:grid;place-items:center;backdrop-filter:blur(5px)}
+#loginOverlay section{width:min(1230px,96vw);height:min(840px,100% - 24px);background:var(--panel);border:1px solid #ffffff25;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;box-shadow:0 18px 75px #0009}
+.officialHead{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 18px;flex-shrink:0}
+.officialHead>.ico{color:var(--accent)}
+.officialHead .origin{font:13px "Segoe UI";color:#b3bbc7}
+#officialHeading{max-width:42%}
+#closePortal{background:var(--accent);color:#182418;font-weight:600;padding:0 14px}
+#closePortal .ico{width:15px}
+#huyaPane{display:grid;place-items:center;flex:1;color:var(--sub);background:#101115}
+#portalHelp{padding:10px 18px;color:var(--soft);font-size:13px}
+#menu .tierTitle{font-size:12px;color:var(--sub);padding:10px 10px 5px;border-top:1px solid #ffffff14;margin-top:6px}
+#menu .tierState{margin-left:auto;color:var(--sub);font-size:12px}
+#menu .accountQuality{color:var(--accent);margin-top:4px}
+.interacting #bar>:not(.system,.brand,.drag){pointer-events:none;opacity:.48}
+@media(max-width:1860px){#account span{max-width:64px}#bar #account{padding:0 8px;margin:0 3px}}
+@media(max-width:1050px){#stageHead #account span{max-width:64px}#speed{display:none}}
+@media(max-height:680px){#composer{padding-bottom:9px}#chatFoot{height:34px}#toRoom{height:23px}}
